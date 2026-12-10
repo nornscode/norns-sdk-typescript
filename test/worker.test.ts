@@ -59,8 +59,8 @@ describe("joining", () => {
     await worker.start();
 
     expect(api.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
-      "GET /api/v1/agents",
-      "POST /api/v1/agents",
+      "GET /api/v2/subagents",
+      "POST /api/v2/subagents",
     ]);
     expect(api.agents[0]).toMatchObject({
       name: "bot",
@@ -93,8 +93,8 @@ describe("joining", () => {
     const { worker } = makeWorker(defineAgent({ name: "bot" }), {}, api);
     await worker.start();
     expect(api.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
-      "GET /api/v1/agents",
-      "PUT /api/v1/agents/3",
+      "GET /api/v2/subagents",
+      "PUT /api/v2/subagents/3",
     ]);
     expect(api.agents[0]?.model).toBe("claude-sonnet-5");
     await worker.stop();
@@ -195,7 +195,7 @@ describe("tool tasks", () => {
     await worker.start();
     const ws = FakeWebSocket.last;
 
-    ws.push("tool_task", toolTask("t1", "spy", { n: 21 }, { run_id: 9, agent_id: 4 }));
+    ws.push("tool_task", toolTask("t1", "spy", { n: 21 }, { run_id: 9, subagent_id: 4 }));
     expect(await nextResult(ws)).toEqual({ task_id: "t1", status: "ok", result: '{"doubled":42}' });
     expect(ctx).toMatchObject({
       taskId: "t1",

@@ -626,7 +626,7 @@ export class NornsWorker {
     const context: ToolContext = {
       taskId: task.task_id,
       runId: task.run_id,
-      agentId: task.agent_id,
+      agentId: task.subagent_id,
       idempotencyKey: key,
       signal,
       worker: this,

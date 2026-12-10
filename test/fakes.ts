@@ -182,8 +182,8 @@ export function fakeNornsApi(seed: Record<string, unknown>[] = []) {
       const scripted = api.scripted.get(`${method} ${path}`)?.shift();
       if (scripted) return json(scripted.status, scripted.body);
 
-      if (method === "GET" && path === "/api/v1/agents") return json(200, { data: agents });
-      if (method === "POST" && path === "/api/v1/agents") {
+      if (method === "GET" && path === "/api/v2/subagents") return json(200, { data: agents });
+      if (method === "POST" && path === "/api/v2/subagents") {
         const created = {
           id: nextId++,
           status: "idle",
@@ -193,19 +193,19 @@ export function fakeNornsApi(seed: Record<string, unknown>[] = []) {
         agents.push(created);
         return json(201, { data: created });
       }
-      let m = path.match(/^\/api\/v1\/agents\/(\d+)$/);
+      let m = path.match(/^\/api\/v2\/subagents\/(\d+)$/);
       if (m) {
         const agent = agents.find((a) => a.id === Number(m?.[1]));
         if (!agent) return json(404, { error: "not found" });
         if (method === "PUT") Object.assign(agent, body);
         return json(200, { data: agent });
       }
-      m = path.match(/^\/api\/v1\/agents\/(\d+)\/messages$/);
+      m = path.match(/^\/api\/v2\/subagents\/(\d+)\/messages$/);
       if (m && method === "POST") {
         const id = nextRun++;
         runs.set(id, {
           id,
-          agent_id: Number(m[1]),
+          subagent_id: Number(m[1]),
           status: "running",
           output: null,
           trigger_type: "message",
@@ -214,16 +214,16 @@ export function fakeNornsApi(seed: Record<string, unknown>[] = []) {
         });
         return json(202, { status: "accepted", run_id: id });
       }
-      m = path.match(/^\/api\/v1\/runs\/(\d+)$/);
+      m = path.match(/^\/api\/v2\/runs\/(\d+)$/);
       if (m) {
         const run = runs.get(Number(m[1]));
         return run ? json(200, { data: run }) : json(404, { error: "not found" });
       }
-      m = path.match(/^\/api\/v1\/runs\/(\d+)\/reply$/);
+      m = path.match(/^\/api\/v2\/runs\/(\d+)\/reply$/);
       if (m && method === "POST") return json(202, { status: "accepted", run_id: Number(m[1]) });
-      m = path.match(/^\/api\/v1\/runs\/(\d+)\/events$/);
+      m = path.match(/^\/api\/v2\/runs\/(\d+)\/events$/);
       if (m) return json(200, { data: [] });
-      if (path === "/api/v1/runs") return json(200, { data: [...runs.values()] });
+      if (path === "/api/v2/runs") return json(200, { data: [...runs.values()] });
       return json(404, { error: "not found" });
     }) as typeof fetch,
   };

@@ -52,7 +52,6 @@ describe("defineAgent()", () => {
       name: "lead",
       purpose: "Leads.",
       system_prompt: "You lead.",
-      status: "idle",
       model: "openai/gpt-4o",
       max_steps: 50,
       model_config: {

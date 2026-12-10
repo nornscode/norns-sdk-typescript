@@ -56,7 +56,7 @@ export interface LlmTask {
   tools?: NeutralTool[];
   context_policy?: unknown;
   max_tokens?: number | null;
-  agent_id?: number;
+  subagent_id?: number;
   run_id?: number;
   step?: number;
 }
@@ -65,7 +65,7 @@ export interface ToolTask {
   task_id: string;
   tool_name: string;
   input?: Record<string, unknown>;
-  agent_id?: number;
+  subagent_id?: number;
   run_id?: number;
   idempotency_key?: string;
 }
