@@ -100,7 +100,10 @@ export class NornsClient {
 
   readonly agents = {
     list: async (): Promise<AgentInfo[]> => {
-      const res = await this.#request<{ data: Record<string, unknown>[] }>("GET", "/api/v2/subagents");
+      const res = await this.#request<{ data: Record<string, unknown>[] }>(
+        "GET",
+        "/api/v2/subagents",
+      );
       return res.data.map(parseAgent);
     },
 
@@ -133,9 +136,13 @@ export class NornsClient {
         );
         return parseAgent(res.data);
       }
-      const res = await this.#request<{ data: Record<string, unknown> }>("POST", "/api/v2/subagents", {
-        body,
-      });
+      const res = await this.#request<{ data: Record<string, unknown> }>(
+        "POST",
+        "/api/v2/subagents",
+        {
+          body,
+        },
+      );
       return parseAgent(res.data);
     },
   };
