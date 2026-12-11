@@ -176,7 +176,6 @@ export function agentBody(agent: AgentDefinition): Record<string, unknown> {
   const body: Record<string, unknown> = {
     name: agent.name,
     system_prompt: agent.systemPrompt,
-    status: "idle",
     model: agent.model,
     max_steps: agent.maxSteps,
     model_config: modelConfig,

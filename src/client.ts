@@ -100,7 +100,10 @@ export class NornsClient {
 
   readonly agents = {
     list: async (): Promise<AgentInfo[]> => {
-      const res = await this.#request<{ data: Record<string, unknown>[] }>("GET", "/api/v1/agents");
+      const res = await this.#request<{ data: Record<string, unknown>[] }>(
+        "GET",
+        "/api/v2/subagents",
+      );
       return res.data.map(parseAgent);
     },
 
@@ -109,7 +112,7 @@ export class NornsClient {
       if (typeof agent === "number") {
         const res = await this.#request<{ data: Record<string, unknown> }>(
           "GET",
-          `/api/v1/agents/${agent}`,
+          `/api/v2/subagents/${agent}`,
         );
         return parseAgent(res.data);
       }
@@ -128,14 +131,18 @@ export class NornsClient {
       if (existing) {
         const res = await this.#request<{ data: Record<string, unknown> }>(
           "PUT",
-          `/api/v1/agents/${existing.id}`,
+          `/api/v2/subagents/${existing.id}`,
           { body },
         );
         return parseAgent(res.data);
       }
-      const res = await this.#request<{ data: Record<string, unknown> }>("POST", "/api/v1/agents", {
-        body,
-      });
+      const res = await this.#request<{ data: Record<string, unknown> }>(
+        "POST",
+        "/api/v2/subagents",
+        {
+          body,
+        },
+      );
       return parseAgent(res.data);
     },
   };
@@ -200,7 +207,7 @@ export class NornsClient {
     get: async (runId: number): Promise<Run> => {
       const res = await this.#request<{ data: Record<string, unknown> }>(
         "GET",
-        `/api/v1/runs/${runId}`,
+        `/api/v2/runs/${runId}`,
       );
       return parseRun(res.data);
     },
@@ -220,8 +227,8 @@ export class NornsClient {
     list: async (options: ListRunsOptions = {}): Promise<Run[]> => {
       const query: Record<string, string | number> = { limit: options.limit ?? 50 };
       if (options.status) query.status = options.status;
-      if (options.agentId !== undefined) query.agent_id = options.agentId;
-      const res = await this.#request<{ data: Record<string, unknown>[] }>("GET", "/api/v1/runs", {
+      if (options.agentId !== undefined) query.subagent_id = options.agentId;
+      const res = await this.#request<{ data: Record<string, unknown>[] }>("GET", "/api/v2/runs", {
         query,
       });
       let runs = res.data.map(parseRun);
@@ -233,7 +240,7 @@ export class NornsClient {
     events: async (runId: number): Promise<RunEvent[]> => {
       const res = await this.#request<{ data: Record<string, unknown>[] }>(
         "GET",
-        `/api/v1/runs/${runId}/events`,
+        `/api/v2/runs/${runId}/events`,
       );
       return res.data.map(parseEvent);
     },
@@ -244,12 +251,12 @@ export class NornsClient {
      * this targets one specific run.
      */
     reply: async (runId: number, answer: string): Promise<void> => {
-      await this.#request("POST", `/api/v1/runs/${runId}/reply`, { body: { answer } });
+      await this.#request("POST", `/api/v2/runs/${runId}/reply`, { body: { answer } });
     },
 
     /** Re-run a finished or failed run's message. Returns the new run id. */
     retry: async (runId: number): Promise<number> => {
-      const res = await this.#request<{ run_id: number }>("POST", `/api/v1/runs/${runId}/retry`);
+      const res = await this.#request<{ run_id: number }>("POST", `/api/v2/runs/${runId}/retry`);
       return res.run_id;
     },
 
@@ -273,7 +280,7 @@ export class NornsClient {
       const agentId = await this.#resolveAgentId(agent);
       const res = await this.#request<{ data: Record<string, unknown>[] }>(
         "GET",
-        `/api/v1/agents/${agentId}/conversations`,
+        `/api/v2/subagents/${agentId}/conversations`,
       );
       return res.data.map(parseConversation);
     },
@@ -282,7 +289,7 @@ export class NornsClient {
       const agentId = await this.#resolveAgentId(agent);
       const res = await this.#request<{ data: Record<string, unknown> }>(
         "GET",
-        `/api/v1/agents/${agentId}/conversations/${encodeURIComponent(key)}`,
+        `/api/v2/subagents/${agentId}/conversations/${encodeURIComponent(key)}`,
       );
       return parseConversation(res.data);
     },
@@ -292,7 +299,7 @@ export class NornsClient {
       const agentId = await this.#resolveAgentId(agent);
       await this.#request(
         "DELETE",
-        `/api/v1/agents/${agentId}/conversations/${encodeURIComponent(key)}`,
+        `/api/v2/subagents/${agentId}/conversations/${encodeURIComponent(key)}`,
       );
     },
   };
@@ -319,7 +326,7 @@ export class NornsClient {
     if (options.gardId !== undefined) body.gard_id = options.gardId;
     const res = await this.#request<{ run_id: number }>(
       "POST",
-      `/api/v1/agents/${agentId}/messages`,
+      `/api/v2/subagents/${agentId}/messages`,
       {
         body,
         signal: options.signal,
@@ -455,7 +462,7 @@ export function resolveApiKey(apiKey: string | undefined): string {
 }
 
 /**
- * A key issued by `POST /api/v1/api_keys` with a worker scope (`nrnw_...`).
+ * A key issued by `POST /api/v2/keys` with a worker scope (`nrnw_...`).
  * It opens the worker socket and nothing else, so a worker holding one must
  * not try the REST API.
  */
@@ -511,7 +518,7 @@ function parseWaitingFor(data: unknown): WaitingFor | null {
 export function parseRun(r: Raw): Run {
   return {
     id: r.id as number,
-    agentId: r.agent_id as number,
+    agentId: r.subagent_id as number,
     conversationId: (r.conversation_id as number | null) ?? null,
     parentRunId: (r.parent_run_id as number | null) ?? null,
     gardId: (r.gard_id as number | null) ?? null,
@@ -560,7 +567,7 @@ export function parseAgent(a: Raw): AgentInfo {
 export function parseConversation(c: Raw): Conversation {
   return {
     id: c.id as number,
-    agentId: c.agent_id as number,
+    agentId: c.subagent_id as number,
     key: c.key as string,
     summary: (c.summary as string | null) ?? null,
     messageCount: (c.message_count as number) ?? 0,

@@ -80,7 +80,7 @@ export interface MessageResult {
 /** Every stream payload carries the run and agent it belongs to. */
 interface Tagged {
   run_id: number;
-  agent_id: number;
+  subagent_id: number;
 }
 
 /**

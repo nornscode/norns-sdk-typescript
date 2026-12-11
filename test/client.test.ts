@@ -98,7 +98,7 @@ describe("sendMessage", () => {
       waitingFor: null,
     });
     const post = api.requests.find((r) => r.method === "POST");
-    expect(post?.path).toBe("/api/v1/agents/7/messages");
+    expect(post?.path).toBe("/api/v2/subagents/7/messages");
     expect(post?.body).toEqual({ content: "Hello", conversation_key: "slack:U1" });
   });
 
@@ -136,7 +136,7 @@ describe("sendMessage", () => {
     await client.runs.reply(100, "7pm");
     expect(api.requests.at(-1)).toMatchObject({
       method: "POST",
-      path: "/api/v1/runs/100/reply",
+      path: "/api/v2/runs/100/reply",
       body: { answer: "7pm" },
     });
   });
@@ -154,7 +154,7 @@ describe("runs", () => {
     const { client, api } = makeClient();
     api.runs.set(1, {
       id: 1,
-      agent_id: 7,
+      subagent_id: 7,
       conversation_id: 3,
       parent_run_id: null,
       status: "completed",
@@ -185,15 +185,15 @@ describe("runs", () => {
 
   it("filters the list by status and agent", async () => {
     const { client, api } = makeClient();
-    api.runs.set(1, { id: 1, agent_id: 7, status: "waiting", inserted_at: "a" });
-    api.runs.set(2, { id: 2, agent_id: 8, status: "waiting", inserted_at: "a" });
-    api.runs.set(3, { id: 3, agent_id: 7, status: "completed", inserted_at: "a" });
+    api.runs.set(1, { id: 1, subagent_id: 7, status: "waiting", inserted_at: "a" });
+    api.runs.set(2, { id: 2, subagent_id: 8, status: "waiting", inserted_at: "a" });
+    api.runs.set(3, { id: 3, subagent_id: 7, status: "completed", inserted_at: "a" });
     expect((await client.runs.list({ status: "waiting", agentId: 7 })).map((r) => r.id)).toEqual([
       1,
     ]);
     // The server does the filtering; the params go on the wire.
-    expect(api.requests.at(-1)?.path).toBe("/api/v1/runs");
-    expect(api.requests.at(-1)?.query).toBe("?limit=50&status=waiting&agent_id=7");
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/runs");
+    expect(api.requests.at(-1)?.query).toBe("?limit=50&status=waiting&subagent_id=7");
 
     await client.runs.list();
     expect(api.requests.at(-1)?.query).toBe("?limit=50");
@@ -201,7 +201,7 @@ describe("runs", () => {
 
   it("surfaces API errors with their message", async () => {
     const { client, api } = makeClient();
-    api.scripted.set("POST /api/v1/runs/5/reply", [
+    api.scripted.set("POST /api/v2/runs/5/reply", [
       { status: 409, body: { error: "run is not waiting for input" } },
     ]);
     const err = await client.runs.reply(5, "x").catch((e) => e);
@@ -231,9 +231,9 @@ describe("stream", () => {
     expect(ws.sent[0]?.[2]).toBe("agent:7");
     expect(ws.sent[0]?.[4]).toEqual({ run_id: 100 });
 
-    ws.push("agent_started", { run_id: 100, agent_id: 7 }, "agent:7");
-    ws.push("tool_call", { run_id: 999, agent_id: 7, name: "other" }, "agent:7");
-    ws.push("completed", { run_id: 100, agent_id: 7, output: "Found it" }, "agent:7");
+    ws.push("agent_started", { run_id: 100, subagent_id: 7 }, "agent:7");
+    ws.push("tool_call", { run_id: 999, subagent_id: 7, name: "other" }, "agent:7");
+    ws.push("completed", { run_id: 100, subagent_id: 7, output: "Found it" }, "agent:7");
     await done;
 
     expect(seen.map((e) => e.type)).toEqual(["agent_started", "completed"]);
@@ -265,7 +265,7 @@ describe("stream", () => {
 
   it("watches an existing run", async () => {
     const { client, api } = makeClient();
-    api.runs.set(42, { id: 42, agent_id: 7, status: "running", inserted_at: "a" });
+    api.runs.set(42, { id: 42, subagent_id: 7, status: "running", inserted_at: "a" });
     const seen: string[] = [];
     const done = (async () => {
       for await (const event of client.runs.watch(42)) seen.push(event.type);
@@ -274,7 +274,7 @@ describe("stream", () => {
       () =>
         FakeWebSocket.instances.length === 1 && FakeWebSocket.last.events().includes("phx_join"),
     );
-    FakeWebSocket.last.push("error", { run_id: 42, agent_id: 7, error: "boom" }, "agent:7");
+    FakeWebSocket.last.push("error", { run_id: 42, subagent_id: 7, error: "boom" }, "agent:7");
     await done;
     expect(seen).toEqual(["error"]);
   });
