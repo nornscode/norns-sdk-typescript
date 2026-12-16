@@ -3,6 +3,7 @@ import { generateText } from "ai";
 import { type Channel, Socket, type SocketConnectOption } from "phoenix";
 import { type AgentDefinition, agentList, toolsByName } from "./agent.js";
 import {
+  type Channels,
   isScopedKey,
   NornsClient,
   resolveApiKey,
@@ -39,6 +40,8 @@ import { HistoryCache } from "./history-cache.js";
 import { type Logger, resolveLogger } from "./logger.js";
 import { type ModelResolver, type ModelsOption, toResolver } from "./models.js";
 import {
+  actingFor,
+  type Caller,
   stringifyToolOutput,
   type ToolContext,
   type ToolDefinition,
@@ -50,6 +53,12 @@ export type Capability = "llm" | "tools";
 export interface NornsWorkerOptions {
   /** The agent, or agents, this worker serves. */
   agents: AgentDefinition | AgentDefinition[];
+  /**
+   * Push `agents` as one Agent's whole definition on start (see
+   * `NornsClient.define`), instead of registering them one by one. `agent`
+   * is the Agent's slug (`"pls"`).
+   */
+  definition?: { agent: string; channels?: Channels; name?: string };
   /** The Norns base URL. Defaults to `NORNS_URL`. */
   url?: string;
   /**
@@ -133,6 +142,7 @@ export class NornsWorker {
 
   readonly #apiKey: string;
   readonly #agents: AgentDefinition[];
+  readonly #definition: NornsWorkerOptions["definition"];
   readonly #tools: Map<string, ToolDefinition>;
   readonly #capabilities: Capability[];
   readonly #claimToken: string | undefined;
@@ -160,6 +170,7 @@ export class NornsWorker {
     this.url = resolveUrl(options.url);
     this.#apiKey = resolveApiKey(options.apiKey);
     this.#agents = agentList(options.agents);
+    this.#definition = options.definition;
     this.#tools = toolsByName(this.#agents);
     this.#capabilities = options.capabilities ?? ["llm", "tools"];
     if (this.#capabilities.length === 0)
@@ -236,6 +247,19 @@ export class NornsWorker {
       this.#logger.info(
         "Worker key is scoped (nrnw_): skipping agent registration. Register the agent definitions with a tenant key.",
       );
+    } else if (this.#definition) {
+      const { agent, channels, name } = this.#definition;
+      const result = await this.#client.define(agent, this.#agents, { channels, name });
+      this.#logger.info(
+        result.changed
+          ? `Agent '${agent}' is now v${result.version}: ${result.summary ?? "first version"}`
+          : `Agent '${agent}' unchanged (v${result.version})`,
+      );
+      for (const kept of result.kept) {
+        this.#logger.warn(
+          `Agent '${kept}' was dropped from the definition but has a run under way; kept for now`,
+        );
+      }
     } else {
       for (const agent of this.#agents) {
         const info = await this.#client.agents.ensure(agent);
@@ -628,6 +652,8 @@ export class NornsWorker {
       runId: task.run_id,
       agentId: task.subagent_id,
       idempotencyKey: key,
+      caller: (task.caller as Caller | undefined) ?? {},
+      actingFor: actingFor(task.caller as Caller | undefined),
       signal,
       worker: this,
     };

@@ -1,5 +1,30 @@
-/** Where a run is: on the way, finished, or parked on a human. */
-export type RunStatus = "pending" | "running" | "waiting" | "completed" | "failed" | "error";
+import type { Caller } from "./tool.js";
+
+/**
+ * Where a run is: on the way, finished, parked on a human, or superseded by
+ * a newer message (input policy steer or interrupt).
+ */
+export type RunStatus =
+  | "pending"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "superseded"
+  | "error";
+
+/** How a run turned out, recorded any time after it. */
+export interface Outcome {
+  sequence: number;
+  label: string;
+  /** Higher is better. */
+  score: number | null;
+  text: string | null;
+  key: string | null;
+  /** Who recorded it, e.g. `{ kind: "api", key: "pls-web" }`. */
+  by: Record<string, unknown>;
+  insertedAt: string;
+}
 
 /** The question a run is parked on when its status is `"waiting"`. */
 export interface WaitingFor {
@@ -13,6 +38,16 @@ export interface Run {
   agentId: number;
   conversationId: number | null;
   parentRunId: number | null;
+  /** The run whose tool call started this one. */
+  originRunId: number | null;
+  /** Set when a newer message took over under steer: the run that answers instead. */
+  supersededByRunId: number | null;
+  /** What started it (a source label, a trigger), as the server recorded it. */
+  origin: Record<string, unknown>;
+  /** Who it acts for, as the server verified it. */
+  caller: Caller;
+  /** Oldest first. */
+  outcomes: Outcome[];
   gardId: number | null;
   status: RunStatus;
   triggerType: string;
@@ -54,6 +89,40 @@ export interface AgentInfo {
   updatedAt: string;
 }
 
+/**
+ * An Agent as the server describes it: the app (`"pls"`), which owns the
+ * subagents, keys, caps and front doors.
+ */
+export interface AppAgent {
+  id: number;
+  name: string;
+  slug: string;
+  archivedAt: string | null;
+  paused: boolean;
+  pausedAt: string | null;
+  pausedReason: string | null;
+  /** Set when a spend cap paused it: when it resumes on its own. */
+  pausedUntil: string | null;
+  /** Dollars as decimal strings; null is no cap. */
+  spendCaps: { hourlyUsd: string | null; dailyUsd: string | null };
+  insertedAt: string;
+}
+
+/** One window of an Agent's spend. Dollars are decimal strings. */
+export interface SpendWindow {
+  spentUsd: string;
+  capUsd: string | null;
+  resetsAt: string;
+  /** Usage on models with no price, which caps don't count. */
+  unpriced: Array<{ model: string; input_tokens: number; output_tokens: number }>;
+}
+
+export interface AgentSpend {
+  hourly: SpendWindow;
+  daily: SpendWindow;
+  paused: boolean;
+}
+
 export interface Conversation {
   id: number;
   agentId: number;
@@ -74,6 +143,8 @@ export interface MessageResult {
   conversationKey: string | undefined;
   /** The agent is parked on a question and will not move until it is answered. */
   isWaiting: boolean;
+  /** A newer message interrupted it (input policy interrupt): nothing will answer. */
+  isSuperseded: boolean;
   waitingFor: WaitingFor | null;
 }
 
@@ -84,8 +155,9 @@ interface Tagged {
 }
 
 /**
- * An event from a run as it happens, keyed by `type`. The two terminal
- * events are `completed` and `error`. Unknown types pass through as
+ * An event from a run as it happens, keyed by `type`. The terminal events
+ * are `completed`, `error` and `superseded` (a newer message took over;
+ * `client.runs.watch(superseded_by_run_id)` follows the run that answers). Unknown types pass through as
  * `{ type: string, data: object }` so a newer server never breaks a client.
  */
 export type StreamEvent =
@@ -114,6 +186,10 @@ export type StreamEvent =
   | { type: "context_compacted"; data: Tagged & { step: number; dropped: number; kept: number } }
   | { type: "completed"; data: Tagged & { output: string } }
   | { type: "error"; data: Tagged & { error: string } }
+  | {
+      type: "superseded";
+      data: Tagged & { superseded_by_run_id: number | null; input_policy: string };
+    }
   | { type: string; data: Tagged & Record<string, unknown> };
 
-export const TERMINAL_EVENTS: ReadonlySet<string> = new Set(["completed", "error"]);
+export const TERMINAL_EVENTS: ReadonlySet<string> = new Set(["completed", "error", "superseded"]);

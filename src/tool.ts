@@ -19,8 +19,40 @@ export interface ToolContext {
    * survives this worker dying mid-call too.
    */
   idempotencyKey: string | undefined;
+  /**
+   * Who the run acts for, stamped by Norns from what it verified (the API
+   * key, the channel sender, the trigger, or the parent run), never from a
+   * field a client filled in. Empty for a Norns that predates callers.
+   */
+  caller: Caller;
+  /** `caller`, or for a sub-agent's run, the caller its parent acted for. */
+  actingFor: Caller;
   signal: AbortSignal;
   worker: NornsWorker;
+}
+
+/**
+ * Who a run acts for. A person from a channel also has `name`,
+ * `connection`, `channel` and `shared` (true unless a DM); an `agent`
+ * caller carries `for`, the caller its parent acted for.
+ */
+export interface Caller {
+  kind?: "person" | "agent" | "trigger" | "api";
+  id?: string;
+  name?: string;
+  via?: string;
+  connection?: string;
+  channel?: string;
+  shared?: boolean;
+  for?: Caller;
+  [key: string]: unknown;
+}
+
+/** The caller a run ultimately acts for: an `agent` caller's `for`, else the caller itself. */
+export function actingFor(caller: Caller | undefined | null): Caller {
+  if (!caller) return {};
+  if (caller.kind === "agent" && caller.for && typeof caller.for === "object") return caller.for;
+  return caller;
 }
 
 /** A Zod schema, any Standard Schema, an `ai` `Schema`, or raw JSON Schema. */
@@ -46,6 +78,12 @@ export interface ToolOptions<S extends ToolInputSchema = ToolInputSchema> {
    */
   sideEffect?: boolean;
   /**
+   * A short lowercase name grouping it with related tools (`"coding"`). An
+   * agent can allow a whole pack with `packs`. A label only; calls still go
+   * by tool name.
+   */
+  pack?: string;
+  /**
    * The handler. Return a string, or anything JSON-serialisable (it is
    * stringified for the model). Throwing reports an error result; the model
    * sees the message.
@@ -61,6 +99,7 @@ export interface ToolDefinition<I = unknown> {
   readonly description: string;
   readonly inputSchema: JSONSchema7;
   readonly sideEffect: boolean;
+  readonly pack: string | undefined;
   /** Validates and coerces an input against the schema, when there is one. */
   readonly validate: ((value: unknown) => Promise<ValidationResult<I>>) | undefined;
   // Method syntax on purpose: it is bivariant, so a `ToolDefinition<{ q: string }>`
@@ -90,6 +129,7 @@ export function tool<S extends ToolInputSchema>(
   if (typeof options.execute !== "function") {
     throw new Error(`tool('${name}'): execute must be a function`);
   }
+  if (options.pack !== undefined) checkPack(name, options.pack);
 
   let inputSchema: JSONSchema7 = EMPTY_SCHEMA;
   let validate: ToolDefinition<I>["validate"];
@@ -118,8 +158,32 @@ export function tool<S extends ToolInputSchema>(
     description: options.description.trim(),
     inputSchema,
     sideEffect: options.sideEffect ?? false,
+    pack: options.pack,
     validate,
     execute: async (input: I, context: ToolContext) => execute(input, context),
+  });
+}
+
+const PACK_NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
+
+function checkPack(name: string, pack: string): void {
+  if (!PACK_NAME.test(pack)) {
+    throw new Error(
+      `tool('${name}'): pack must be lowercase letters, digits, '_', '.' or '-' ` +
+        `(up to 63, starting with a letter or digit), got ${JSON.stringify(pack)}`,
+    );
+  }
+}
+
+/**
+ * The same tools, each put in `pack`.
+ *
+ *     const coding = inPack("coding", [provisionEnvironment, startCodingAgent]);
+ */
+export function inPack<T extends ToolDefinition>(pack: string, tools: T[]): T[] {
+  return tools.map((t) => {
+    checkPack(t.name, pack);
+    return Object.freeze({ ...t, pack }) as T;
   });
 }
 
@@ -129,13 +193,16 @@ export function toolRegistration(t: ToolDefinition): {
   description: string;
   input_schema: JSONSchema7;
   side_effect: boolean;
+  pack?: string;
 } {
-  return {
+  const registration: ReturnType<typeof toolRegistration> = {
     name: t.name,
     description: t.description,
     input_schema: t.inputSchema,
     side_effect: t.sideEffect,
   };
+  if (t.pack !== undefined) registration.pack = t.pack;
+  return registration;
 }
 
 /** Turn a tool's output into the string the model reads. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { jsonSchema, tool } from "../src/index.js";
+import { inPack, jsonSchema, tool } from "../src/index.js";
 import { stringifyToolOutput, toolRegistration } from "../src/tool.js";
 
 describe("tool()", () => {
@@ -92,6 +92,19 @@ describe("tool()", () => {
   it("rejects a missing name or description", () => {
     expect(() => tool({ name: "", description: "d", execute: () => "" })).toThrow(/name/);
     expect(() => tool({ name: "x", description: " ", execute: () => "" })).toThrow(/description/);
+  });
+});
+
+describe("packs", () => {
+  it("registers a tool's pack, and inPack() puts tools in one", () => {
+    const a = tool({ name: "a", description: "A.", pack: "coding", execute: () => "" });
+    expect(toolRegistration(a).pack).toBe("coding");
+    const [b] = inPack("ops", [a]);
+    expect(b?.pack).toBe("ops");
+    expect(a.pack).toBe("coding");
+    expect(() =>
+      tool({ name: "c", description: "C.", pack: "Bad Pack", execute: () => "" }),
+    ).toThrow(/pack must be/);
   });
 });
 

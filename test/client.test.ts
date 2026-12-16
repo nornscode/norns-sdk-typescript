@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  defineAgent,
   NornsApiError,
   NornsClient,
   NornsTimeoutError,
@@ -95,6 +96,7 @@ describe("sendMessage", () => {
       output: null,
       conversationKey: "slack:U1",
       isWaiting: false,
+      isSuperseded: false,
       waitingFor: null,
     });
     const post = api.requests.find((r) => r.method === "POST");
@@ -277,5 +279,164 @@ describe("stream", () => {
     FakeWebSocket.last.push("error", { run_id: 42, subagent_id: 7, error: "boom" }, "agent:7");
     await done;
     expect(seen).toEqual(["error"]);
+  });
+});
+
+describe("new core features", () => {
+  it("sends source, inputPolicy and originRunId with a message", async () => {
+    const { client, api } = makeClient();
+    await client.sendMessage(7, "Hi", { source: "web", inputPolicy: "steer", originRunId: 3 });
+    const post = api.requests.find((r) => r.method === "POST");
+    expect(post?.body).toEqual({
+      content: "Hi",
+      source: "web",
+      input_policy: "steer",
+      origin_run_id: 3,
+    });
+  });
+
+  it("drops an originRunId the server refuses and sends again", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/subagents/7/messages", [
+      { status: 422, body: { error: { origin_run_id: ["is in another agent"] } } },
+    ]);
+    const result = await client.sendMessage(7, "Hi", { originRunId: 3 });
+    expect(result.runId).toBe(100);
+    const posts = api.requests.filter((r) => r.method === "POST");
+    expect(posts[1]?.body).toEqual({ content: "Hi" });
+  });
+
+  it("with wait, follows a superseded run to the run that answers", async () => {
+    const { client, api } = makeClient();
+    const pending = client.sendMessage(7, "Hello", { wait: true, timeoutMs: 5000 });
+    await waitFor(() => api.runs.size === 1);
+    api.runs.set(101, {
+      id: 101,
+      subagent_id: 7,
+      status: "completed",
+      output: "Both answered",
+      inserted_at: "2026-10-15T00:00:00Z",
+    });
+    Object.assign(api.runs.get(100) as object, {
+      status: "superseded",
+      superseded_by_run_id: 101,
+    });
+    const result = await pending;
+    expect(result.runId).toBe(101);
+    expect(result.output).toBe("Both answered");
+    expect(result.isSuperseded).toBe(false);
+  });
+
+  it("with wait, stops on an interrupted run with no successor", async () => {
+    const { client, api } = makeClient();
+    const pending = client.sendMessage(7, "Hello", { wait: true, timeoutMs: 5000 });
+    await waitFor(() => api.runs.size === 1);
+    Object.assign(api.runs.get(100) as object, { status: "superseded" });
+    const result = await pending;
+    expect(result.isSuperseded).toBe(true);
+  });
+
+  it("reads caller, outcomes and supersededByRunId on a run, and filters by outcome", async () => {
+    const { client, api } = makeClient();
+    api.runs.set(5, {
+      id: 5,
+      subagent_id: 7,
+      status: "completed",
+      caller: { kind: "api", id: "pls-web" },
+      outcomes: [
+        { sequence: 9, label: "good", score: 1, by: { kind: "api" }, inserted_at: "2026-12-16" },
+      ],
+      inserted_at: "2026-12-16T00:00:00Z",
+    });
+    const [run] = await client.runs.list({ outcome: "good" });
+    expect(api.requests.at(-1)?.query).toContain("outcome=good");
+    expect(run?.caller).toEqual({ kind: "api", id: "pls-web" });
+    expect(run?.outcomes[0]).toMatchObject({ label: "good", score: 1, text: null });
+    expect(run?.supersededByRunId).toBeNull();
+  });
+
+  it("records an outcome", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/runs/5/outcomes", [
+      { status: 201, body: { data: { sequence: 3, label: "performed", score: 4.5 } } },
+    ]);
+    const outcome = await client.runs.recordOutcome(5, "performed", { score: 4.5, key: "p-1" });
+    expect(outcome.label).toBe("performed");
+    expect(api.requests.at(-1)?.body).toEqual({ label: "performed", score: 4.5, key: "p-1" });
+  });
+
+  it("pauses, resumes, reads spend and sets caps on an Agent", async () => {
+    const { client, api } = makeClient();
+    const agent = {
+      id: 3,
+      name: "pls",
+      slug: "pls",
+      paused: true,
+      spend_caps: { hourly_usd: null, daily_usd: "20" },
+    };
+    api.scripted.set("POST /api/v2/agents/pls/pause", [{ status: 200, body: { data: agent } }]);
+    api.scripted.set("POST /api/v2/agents/pls/resume", [
+      { status: 200, body: { data: { ...agent, paused: false } } },
+    ]);
+    api.scripted.set("GET /api/v2/agents/pls/spend", [
+      {
+        status: 200,
+        body: {
+          data: {
+            hourly: { spent_usd: "0.12", cap_usd: null, resets_at: "x", unpriced: [] },
+            daily: { spent_usd: "1.5", cap_usd: "20", resets_at: "y", unpriced: [] },
+            paused: false,
+          },
+        },
+      },
+    ]);
+    api.scripted.set("PATCH /api/v2/agents/pls", [{ status: 200, body: { data: agent } }]);
+
+    expect((await client.pause("pls")).paused).toBe(true);
+    expect((await client.resume("pls")).paused).toBe(false);
+    const spend = await client.spend("pls");
+    expect(spend.daily).toMatchObject({ spentUsd: "1.5", capUsd: "20" });
+    const capped = await client.setSpendCaps("pls", { dailyUsd: 20, hourlyUsd: null });
+    expect(capped.spendCaps.dailyUsd).toBe("20");
+    expect(api.requests.at(-1)?.body).toEqual({
+      spend_caps: { hourly_usd: null, daily_usd: "20" },
+    });
+  });
+
+  it("pushes an Agent's whole definition with channels", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PUT /api/v2/agents/pls", [
+      {
+        status: 200,
+        body: {
+          data: {
+            agent: { id: 3, name: "pls", slug: "pls" },
+            version: 4,
+            changed: true,
+            diff: {},
+            summary: "added manager",
+            kept: [],
+            subagents: [{ id: 9, name: "manager", inserted_at: "x" }],
+          },
+        },
+      },
+    ]);
+    const manager = defineAgent({ name: "manager", role: "entry_point", inputPolicy: "steer" });
+    const result = await client.define("pls", [manager], {
+      channels: [
+        { name: "slack", connection: "acme-slack", subagent: "manager", match: { dm: true } },
+      ],
+    });
+    expect(result.version).toBe(4);
+    expect(result.subagents[0]?.name).toBe("manager");
+    const body = api.requests.at(-1)?.body as Record<string, unknown>;
+    expect(body.channels).toEqual([
+      { name: "slack", connection: "acme-slack", subagent: "manager", match: { dm: true } },
+    ]);
+    expect((body.subagents as Record<string, unknown>[])[0]).toMatchObject({
+      name: "manager",
+      role: "entry_point",
+      model_config: { input_policy: "steer" },
+    });
   });
 });

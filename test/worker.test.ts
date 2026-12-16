@@ -195,13 +195,24 @@ describe("tool tasks", () => {
     await worker.start();
     const ws = FakeWebSocket.last;
 
-    ws.push("tool_task", toolTask("t1", "spy", { n: 21 }, { run_id: 9, subagent_id: 4 }));
+    const person = { kind: "person", id: "slack-acme:U1" };
+    ws.push(
+      "tool_task",
+      toolTask(
+        "t1",
+        "spy",
+        { n: 21 },
+        { run_id: 9, subagent_id: 4, caller: { kind: "agent", id: "lead", for: person } },
+      ),
+    );
     expect(await nextResult(ws)).toEqual({ task_id: "t1", status: "ok", result: '{"doubled":42}' });
     expect(ctx).toMatchObject({
       taskId: "t1",
       runId: 9,
       agentId: 4,
       idempotencyKey: undefined,
+      caller: { kind: "agent", id: "lead" },
+      actingFor: person,
       worker,
     });
     expect(ctx?.signal).toBeInstanceOf(AbortSignal);
