@@ -2,6 +2,31 @@
 
 All notable changes to `norns-sdk` are documented in this file.
 
+## [0.6.0] - unreleased
+
+Needs a Norns with these features (norns PRs 118-127). Older servers ignore
+the new agent options.
+
+### Added
+- `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
+  `inputPolicy`, `debounceMs`, `role` and `family`.
+- `tool({ pack })` and `inPack()`: tool packs.
+- Tool context: `caller` and `actingFor`, who the run acts for as Norns
+  verified it.
+- `client.define(agent, subagents, { channels })` pushes an Agent's whole
+  definition; channels may bind a connection. `NornsWorker({ definition })`
+  does it on start.
+- `client.pause()`, `resume()`, `spend()` and `setSpendCaps()` on an Agent.
+- `client.runs.recordOutcome()`, `runs.outcomes()`, `runs.cancel()`, and
+  `runs.list({ outcome })`.
+- `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
+- `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
+
+### Changed
+- Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a
+  superseded run to the run that answers; `result.isSuperseded` is an
+  interrupted run nothing will answer. Streams end on `superseded`.
+
 ## [0.4.1] - 2026-10-23
 
 ### Changed

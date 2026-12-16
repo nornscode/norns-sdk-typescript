@@ -138,7 +138,9 @@ for await (const event of client.stream("support-bot", "Research quantum computi
 }
 ```
 
-`event.type` narrows `event.data`, so the completed event's `output` is typed. `client.runs.watch(runId)` streams a run that is already going. Both end on `completed` or `error`, and throw `StreamClosedError` if the socket closes first.
+`event.type` narrows `event.data`, so the completed event's `output` is typed. `client.runs.watch(runId)` streams a run that is already going. Both end on `completed`, `error` or `superseded`, and throw `StreamClosedError` if the socket closes first.
+
+`source` labels where a message came from (`"slack"`, `"web"`), and `originRunId` names the run that sent it (pass `ctx.runId` from a tool); both show on the dashboard. `inputPolicy` overrides the agent's own for one message.
 
 Responses are camelCase (`run.agentId`, `run.waitingFor`). Errors are typed: `NornsApiError` carries the status and body, `NotFoundError` is the 404 case, `NornsTimeoutError` is a wait or stream that ran out of time.
 
@@ -156,6 +158,32 @@ if (result.isWaiting) {
 ```
 
 `wait` returns as soon as the agent parks: it is waiting on you, so it will not progress on its own. Sending the agent another message answers the question too, which is usually what a chat or Slack client wants; `runs.reply()` targets one specific run. To find parked runs nobody holds a handle to, `client.runs.list({ status: "waiting" })`.
+
+## Outcomes
+
+Record how a run turned out, any time after it. The agent's history tools see outcomes, so it can look up what worked.
+
+```ts
+await client.runs.recordOutcome(runId, "performed", { score: 4.5, text: "214 likes", key: `post-${postId}` });
+await client.runs.list({ outcome: "performed" }); // or "any", "none"
+```
+
+## The Agent: definition, pause, spend caps
+
+On the server an app (`"pls"`) is an **Agent**, and each `defineAgent()` is one of its subagents. These calls take the Agent's slug.
+
+```ts
+await client.define("pls", [manager, helper], {
+  channels: { web: ["manager"] },                // or a list, with connection bindings:
+  // channels: [{ name: "slack", connection: "acme-slack", subagent: "manager", match: { dm: true } }],
+});
+await client.pause("pls");                        // cancels runs under way, holds new messages
+await client.resume("pls");                       // delivers what was held
+await client.setSpendCaps("pls", { hourlyUsd: 2, dailyUsd: 20 }); // null removes a cap
+await client.spend("pls");                        // this hour's and today's spend against the caps
+```
+
+`define` pushes the whole definition as the Agent's next version and archives subagents an earlier push declared and this one leaves out. A worker does the same on start with `new NornsWorker({ agents, definition: { agent: "pls", channels } })`. Over a spend cap, the run fails with `budget_exceeded` and the Agent pauses until the hour or day ends. Setting caps needs a key over every Agent.
 
 ## Tools
 
@@ -176,6 +204,10 @@ const lookupCustomer = tool({
 Return a string, or anything JSON-serialisable. Raw JSON Schema works too (`input: { type: "object", ... }`), and `jsonSchema<T>()` from the SDK gives it a type. A tool with no `input` takes nothing.
 
 `execute` gets a second argument with the call's context: `runId`, `agentId`, `taskId`, the `worker`, an `idempotencyKey`, and a `signal` that aborts when the worker gives up on the call (the socket dropped, or a drain hit its deadline). A long tool should pass the signal on.
+
+`ctx.caller` is who the run acts for, stamped by Norns from what it verified (the API key, the channel sender, the trigger, or the parent run): `{ kind: "person", id: "slack-acme:U123", name: "Dana", connection: "slack-acme", channel: "general", shared: true }`. Kinds are `person`, `agent`, `trigger` and `api`. A sub-agent's run is an `agent` caller whose `for` is its parent's caller; `ctx.actingFor` follows it.
+
+Give related tools a `pack` (`tool({ ..., pack: "coding" })`, or `inPack("coding", [a, b])`), and an agent can be offered the whole pack with `packs: ["coding"]`.
 
 ### Side effects happen once
 
@@ -213,13 +245,23 @@ const agent = defineAgent({
   onFailure: "retry_last_step",      // "stop" or "retry_last_step"
   maxTokens: 8192,                   // ceiling on one response
   allowedTools: ["search"],          // offer only these of its tools (default: every tool)
+  packs: ["coding"],                 // and every tool in these packs
+  builtins: ["ask_human"],           // only these Norns built-ins (default: all)
   subagents: { mode: "disabled" },   // launch_agent / list_agents policy (default: open)
+  inputPolicy: "steer",              // "queue" (default), "steer" or "interrupt"
+  role: "entry_point",               // pin its role (default: worked out by the server)
+  owners: ["person:slack-acme:U123"],
+  callerRules: [{ tools: ["gmail_*"], callers: ["owner", "trigger"], shared: false }],
 });
 ```
 
 `maxTokens` is the ceiling on a single response, not on the history. Leave it unset and the worker uses 8192; raise it for an agent whose turns are long, such as one writing a whole file in a single turn. A turn that reaches the ceiling comes back truncated: the run completes, and the `llm_response` event carries `finish_reason: "length"` so a client can say so.
 
-`defineAgent()` checks the combination where it is written: an `allowedTools` name the agent does not have, or a bad `subagentConversation`, throws before anything reaches the server.
+`defineAgent()` checks the combination where it is written: an `allowedTools` name the agent does not have, an unknown built-in, or a bad `subagentConversation`, throws before anything reaches the server.
+
+With `inputPolicy: "steer"`, a message that arrives while a reply is being worked on takes over: that run is marked `superseded`, and a new run answers everything unanswered (messages within `debounceMs`, default 1500, become one run). `"interrupt"` stops the run and starts nothing. `sendMessage(..., { wait: true })` follows a superseded run to the one that took over; several sends can end on the same run, so post each run's answer once, keyed by `runId`.
+
+`owners` and `callerRules` keep tools away from the wrong callers. Above, Gmail tools are for the owner (and schedules) only, never in a shared channel. A refused tool is not offered to the model, and a call to it is denied.
 
 ### Several agents, one worker
 
@@ -241,7 +283,7 @@ const explore = defineAgent({
 const worker = new NornsWorker({ agents: [lead, explore] });
 ```
 
-An agent's `tools` are what the worker serves, not what the agent is offered: Norns offers every tool registered in the tenant unless `allowedTools` narrows it, so set it on any agent that should see less. The built-ins (`ask_human`, `wait`, `launch_agent`, `list_agents`) are never filtered.
+An agent's `tools` are what the worker serves, not what the agent is offered: Norns offers every tool registered in the tenant unless `allowedTools` narrows it, so set it on any agent that should see less. Norns' built-ins (`ask_human`, `wait`, `launch_agent`, `list_agents`, `inspect_run`, the `history_*` tools and the `schedule` tools) are not in `allowedTools`: every agent gets all of them unless `builtins` names the ones it gets. Give an agent that talks to people other than its owner only what it needs, since `inspect_run` and the history tools read every run of the Agent.
 
 `subagents` governs the last two: `mode` is `"open"`, `"allowlist"` (with `allowedAgents`) or `"disabled"`; `allowListAgents` permits `list_agents`; `maxDepth` bounds nesting. `subagentConversation` applies when the agent is launched by another: `"per_launch"` starts a fresh conversation each time, `"per_parent"` keeps one per parent conversation.
 

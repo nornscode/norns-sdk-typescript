@@ -79,6 +79,55 @@ describe("defineAgent()", () => {
   });
 });
 
+describe("new agent options", () => {
+  it("sends builtins, packs, owners, callerRules, input policy, role and family", () => {
+    const agent = defineAgent({
+      name: "pls",
+      builtins: ["ask_human", "history_search"],
+      packs: ["coding"],
+      owners: ["person:slack-acme:U123"],
+      callerRules: [{ tools: ["gmail_*"], callers: ["owner", "trigger"], shared: false }],
+      inputPolicy: "steer",
+      debounceMs: 800,
+      role: "entry_point",
+      family: "pls",
+    });
+    const body = agentBody(agent) as Record<string, Record<string, unknown>>;
+    expect(body.role).toBe("entry_point");
+    expect(body.family).toBe("pls");
+    expect(body.model_config).toMatchObject({
+      input_policy: "steer",
+      debounce_ms: 800,
+      tools: {
+        mode: "allowlist",
+        allowed_tools: [],
+        packs: ["coding"],
+        builtins: ["ask_human", "history_search"],
+        owners: ["person:slack-acme:U123"],
+        caller_rules: [{ tools: ["gmail_*"], callers: ["owner", "trigger"], shared: false }],
+      },
+    });
+  });
+
+  it("sends builtins without turning on the allowlist", () => {
+    const body = agentBody(defineAgent({ name: "bot", builtins: [] })) as {
+      model_config: Record<string, unknown>;
+    };
+    expect(body.model_config.tools).toEqual({ builtins: [] });
+  });
+
+  it("rejects unknown builtins, input policies, roles and debounce", () => {
+    expect(() => defineAgent({ name: "bot", builtins: ["list_runs" as never] })).toThrow(
+      /builtins names \["list_runs"\]/,
+    );
+    expect(() => defineAgent({ name: "bot", inputPolicy: "shout" as never })).toThrow(
+      /inputPolicy/,
+    );
+    expect(() => defineAgent({ name: "bot", role: "boss" as never })).toThrow(/role/);
+    expect(() => defineAgent({ name: "bot", debounceMs: 20_000 })).toThrow(/debounceMs/);
+  });
+});
+
 describe("several agents on one worker", () => {
   it("rejects duplicate names", () => {
     expect(() => agentList([defineAgent({ name: "a" }), defineAgent({ name: "a" })])).toThrow(

@@ -1,5 +1,6 @@
 import { Socket, type SocketConnectOption } from "phoenix";
-import { type AgentDefinition, agentBody } from "./agent.js";
+import type { InputPolicy } from "./agent.js";
+import { type AgentDefinition, agentBody, agentList } from "./agent.js";
 import { AsyncQueue } from "./async-queue.js";
 import {
   NornsApiError,
@@ -10,8 +11,11 @@ import {
 } from "./errors.js";
 import {
   type AgentInfo,
+  type AgentSpend,
+  type AppAgent,
   type Conversation,
   type MessageResult,
+  type Outcome,
   type Run,
   type RunEvent,
   type RunStatus,
@@ -46,9 +50,21 @@ export interface SendMessageOptions {
   context?: Record<string, unknown>;
   /** Pin the run to a gard. */
   gardId?: number;
+  /** A short label for where it came from (`"slack"`, `"web"`), recorded as the run's origin. */
+  source?: string;
+  /**
+   * The run that started this one, e.g. `context.runId` in a tool. Shown on
+   * the dashboard as one story. A run in another Agent is left off.
+   */
+  originRunId?: number;
+  /** `"queue"`, `"steer"` or `"interrupt"` for this message only; else the agent's own policy. */
+  inputPolicy?: InputPolicy;
   /**
    * Poll until the run completes, fails, or parks on a question. A parked
-   * agent is waiting on you, so the wait ends there too.
+   * agent is waiting on you, so the wait ends there too. A run superseded
+   * under steer is followed to the run that took over; `runId` on the
+   * result is that run. Several sends can end on the same run, so post a
+   * run's answer once per `runId`.
    */
   wait?: boolean;
   /** How long to wait, with `wait`. Default 30 seconds. */
@@ -60,6 +76,9 @@ export interface StreamOptions {
   conversationKey?: string;
   context?: Record<string, unknown>;
   gardId?: number;
+  source?: string;
+  originRunId?: number;
+  inputPolicy?: InputPolicy;
   /** Give up if no event arrives for this long. Default 2 minutes. */
   idleTimeoutMs?: number;
   signal?: AbortSignal;
@@ -70,9 +89,63 @@ export interface ListRunsOptions {
   limit?: number;
   status?: RunStatus;
   agentId?: number;
+  /** Runs whose newest outcome has this label, or `"any"` (has one) or `"none"`. */
+  outcome?: string;
 }
 
-const WAIT_STOPS: ReadonlySet<string> = new Set(["completed", "failed", "error", "waiting"]);
+export interface RecordOutcomeOptions {
+  /** Higher is better. */
+  score?: number;
+  text?: string;
+  /** A key the run already has is not recorded twice. */
+  key?: string;
+}
+
+/**
+ * A channel: a way in. A plain one names the subagents it reaches (an app
+ * runs it itself). One that names a `connection` is a binding: Norns routes
+ * that connection's messages to `subagent` and sends the replies back.
+ */
+export interface ChannelSpec {
+  name: string;
+  to?: string[];
+  connection?: string;
+  subagent?: string;
+  match?: { dm?: boolean; mention?: boolean; chats?: string[]; senders?: string[] };
+  conversation?: "thread" | "chat" | "sender";
+}
+
+/** Channels as `{ name: [subagents] }`, or a list of channel specs. */
+export type Channels = Record<string, string[]> | ChannelSpec[];
+
+export interface DefineOptions {
+  channels?: Channels;
+  /** The Agent's display name, when the push creates it. */
+  name?: string;
+}
+
+/** What a definition push answers. */
+export interface DefineResult {
+  agent: AppAgent;
+  version: number;
+  changed: boolean;
+  diff: Record<string, unknown>;
+  summary: string | null;
+  /** Subagents dropped from the definition but kept because a run is under way. */
+  kept: string[];
+  subagents: AgentInfo[];
+}
+
+/** A spend cap in dollars (a number or decimal string); `null` removes it. */
+export type SpendCap = number | string | null;
+
+const WAIT_STOPS: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "error",
+  "waiting",
+  "superseded",
+]);
 
 /**
  * Talks to Norns from application code: sends messages, reads runs, streams
@@ -168,17 +241,19 @@ export class NornsClient {
         output: null,
         conversationKey: options.conversationKey,
         isWaiting: false,
+        isSuperseded: false,
         waitingFor: null,
       };
     }
 
     const run = await this.#waitForRun(runId, options.timeoutMs ?? 30_000, options.signal);
     return {
-      runId,
+      runId: run.id,
       status: run.status,
       output: run.output,
       conversationKey: options.conversationKey,
       isWaiting: run.status === "waiting",
+      isSuperseded: run.status === "superseded",
       waitingFor: run.waitingFor,
     };
   }
@@ -228,6 +303,7 @@ export class NornsClient {
       const query: Record<string, string | number> = { limit: options.limit ?? 50 };
       if (options.status) query.status = options.status;
       if (options.agentId !== undefined) query.subagent_id = options.agentId;
+      if (options.outcome !== undefined) query.outcome = options.outcome;
       const res = await this.#request<{ data: Record<string, unknown>[] }>("GET", "/api/v2/runs", {
         query,
       });
@@ -254,6 +330,45 @@ export class NornsClient {
       await this.#request("POST", `/api/v2/runs/${runId}/reply`, { body: { answer } });
     },
 
+    /**
+     * Record how a run turned out, any time after it: a short label
+     * (`"good"`, `"performed"`), an optional score (higher is better) and
+     * note. The agent's history tools see outcomes, so it can look up what
+     * worked.
+     *
+     *     await client.runs.recordOutcome(runId, "performed", { score: 4.5, key: `post-${id}` });
+     */
+    recordOutcome: async (
+      runId: number,
+      label: string,
+      options: RecordOutcomeOptions = {},
+    ): Promise<Outcome> => {
+      const body: Record<string, unknown> = { label };
+      if (options.score !== undefined) body.score = options.score;
+      if (options.text !== undefined) body.text = options.text;
+      if (options.key !== undefined) body.key = options.key;
+      const res = await this.#request<{ data: Record<string, unknown> }>(
+        "POST",
+        `/api/v2/runs/${runId}/outcomes`,
+        { body },
+      );
+      return parseOutcome(res.data);
+    },
+
+    /** A run's outcomes, oldest first. */
+    outcomes: async (runId: number): Promise<Outcome[]> => {
+      const res = await this.#request<{ data: Record<string, unknown>[] }>(
+        "GET",
+        `/api/v2/runs/${runId}/outcomes`,
+      );
+      return res.data.map(parseOutcome);
+    },
+
+    /** Cancel a run under way. */
+    cancel: async (runId: number): Promise<void> => {
+      await this.#request("POST", `/api/v2/runs/${runId}/cancel`);
+    },
+
     /** Re-run a finished or failed run's message. Returns the new run id. */
     retry: async (runId: number): Promise<number> => {
       const res = await this.#request<{ run_id: number }>("POST", `/api/v2/runs/${runId}/retry`);
@@ -272,6 +387,95 @@ export class NornsClient {
       })();
     },
   };
+
+  // --- The Agent (the app: its whole definition, pause, spend) ---
+
+  /**
+   * Declare an Agent's subagents in one call, as its next version (`agent`
+   * is its slug, e.g. `"pls"`). Creates or updates each subagent and
+   * archives the ones an earlier push declared that this one leaves out.
+   * `channels` names the ways in. A key over every Agent creates the Agent
+   * if the slug is new.
+   *
+   *     await client.define("pls", [manager, helper], { channels: { web: ["manager"] } });
+   */
+  async define(
+    agent: string,
+    subagents: AgentDefinition | AgentDefinition[],
+    options: DefineOptions = {},
+  ): Promise<DefineResult> {
+    const body = definitionBody(agentList(subagents), options);
+    const res = await this.#request<{ data: Record<string, unknown> }>(
+      "PUT",
+      `/api/v2/agents/${encodeURIComponent(agent)}`,
+      { body },
+    );
+    const d = res.data;
+    return {
+      agent: parseAppAgent((d.agent as Raw) ?? {}),
+      version: d.version as number,
+      changed: Boolean(d.changed),
+      diff: (d.diff as Raw) ?? {},
+      summary: (d.summary as string | null) ?? null,
+      kept: (d.kept as string[]) ?? [],
+      subagents: ((d.subagents as Raw[]) ?? []).map(parseAgent),
+    };
+  }
+
+  /**
+   * Pause an Agent: runs under way are cancelled, messages and hook
+   * deliveries are held, schedules skip, until `resume`.
+   */
+  async pause(agent: AgentRef): Promise<AppAgent> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/pause`,
+    );
+    return parseAppAgent(res.data);
+  }
+
+  /** Resume a paused Agent; what was held is delivered now. */
+  async resume(agent: AgentRef): Promise<AppAgent> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/resume`,
+    );
+    return parseAppAgent(res.data);
+  }
+
+  /** This UTC hour's and today's model spend, against the caps. */
+  async spend(agent: AgentRef): Promise<AgentSpend> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/spend`,
+    );
+    return {
+      hourly: parseSpendWindow(res.data.hourly),
+      daily: parseSpendWindow(res.data.daily),
+      paused: Boolean(res.data.paused),
+    };
+  }
+
+  /**
+   * Cap an Agent's model spend in dollars per UTC hour and day. A cap left
+   * out is unchanged; `null` removes it. Over a cap, the run fails
+   * `budget_exceeded` and the Agent pauses until the window ends. Needs a
+   * key over every Agent.
+   */
+  async setSpendCaps(
+    agent: AgentRef,
+    caps: { hourlyUsd?: SpendCap; dailyUsd?: SpendCap },
+  ): Promise<AppAgent> {
+    const spendCaps: Record<string, string | null> = {};
+    if (caps.hourlyUsd !== undefined) spendCaps.hourly_usd = usd(caps.hourlyUsd);
+    if (caps.dailyUsd !== undefined) spendCaps.daily_usd = usd(caps.dailyUsd);
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}`,
+      { body: { spend_caps: spendCaps } },
+    );
+    return parseAppAgent(res.data);
+  }
 
   // --- Conversations ---
 
@@ -317,6 +521,9 @@ export class NornsClient {
       conversationKey?: string;
       context?: Record<string, unknown>;
       gardId?: number;
+      source?: string;
+      originRunId?: number;
+      inputPolicy?: InputPolicy;
       signal?: AbortSignal;
     },
   ): Promise<number> {
@@ -324,15 +531,28 @@ export class NornsClient {
     if (options.conversationKey !== undefined) body.conversation_key = options.conversationKey;
     if (options.context !== undefined) body.context = options.context;
     if (options.gardId !== undefined) body.gard_id = options.gardId;
-    const res = await this.#request<{ run_id: number }>(
-      "POST",
-      `/api/v2/subagents/${agentId}/messages`,
-      {
+    if (options.source !== undefined) body.source = options.source;
+    if (options.inputPolicy !== undefined) body.input_policy = options.inputPolicy;
+    if (options.originRunId !== undefined) body.origin_run_id = options.originRunId;
+    const path = `/api/v2/subagents/${agentId}/messages`;
+    try {
+      const res = await this.#request<{ run_id: number }>("POST", path, {
         body,
         signal: options.signal,
-      },
-    );
-    return res.run_id;
+      });
+      return res.run_id;
+    } catch (err) {
+      // The origin run is in another Agent: send without it.
+      if (body.origin_run_id !== undefined && originRefused(err)) {
+        delete body.origin_run_id;
+        const res = await this.#request<{ run_id: number }>("POST", path, {
+          body,
+          signal: options.signal,
+        });
+        return res.run_id;
+      }
+      throw err;
+    }
   }
 
   // Poll until the run stops progressing. "waiting" is not terminal, but
@@ -343,6 +563,11 @@ export class NornsClient {
     let interval = 500;
     while (Date.now() < deadline) {
       const run = await this.runs.get(runId);
+      // A newer message took over (steer): wait for the run that answers.
+      if (run.status === "superseded" && run.supersededByRunId !== null) {
+        runId = run.supersededByRunId;
+        continue;
+      }
       if (WAIT_STOPS.has(run.status)) return run;
       await sleep(Math.min(interval, Math.max(deadline - Date.now(), 0)), signal);
       interval = Math.min(interval * 1.5, 3000);
@@ -521,6 +746,11 @@ export function parseRun(r: Raw): Run {
     agentId: r.subagent_id as number,
     conversationId: (r.conversation_id as number | null) ?? null,
     parentRunId: (r.parent_run_id as number | null) ?? null,
+    originRunId: (r.origin_run_id as number | null) ?? null,
+    supersededByRunId: (r.superseded_by_run_id as number | null) ?? null,
+    origin: (r.origin as Raw) ?? {},
+    caller: (r.caller as Raw) ?? {},
+    outcomes: ((r.outcomes as Raw[]) ?? []).map(parseOutcome),
     gardId: (r.gard_id as number | null) ?? null,
     status: r.status as RunStatus,
     triggerType: (r.trigger_type as string) ?? "message",
@@ -575,4 +805,74 @@ export function parseConversation(c: Raw): Conversation {
     insertedAt: c.inserted_at as string,
     updatedAt: (c.updated_at as string) ?? (c.inserted_at as string),
   };
+}
+
+export function parseOutcome(o: Raw): Outcome {
+  return {
+    sequence: (o.sequence as number) ?? 0,
+    label: o.label as string,
+    score: (o.score as number | null) ?? null,
+    text: (o.text as string | null) ?? null,
+    key: (o.key as string | null) ?? null,
+    by: (o.by as Raw) ?? {},
+    insertedAt: o.inserted_at as string,
+  };
+}
+
+export function parseAppAgent(a: Raw): AppAgent {
+  const caps = (a.spend_caps as Raw) ?? {};
+  return {
+    id: a.id as number,
+    name: a.name as string,
+    slug: a.slug as string,
+    archivedAt: (a.archived_at as string | null) ?? null,
+    paused: Boolean(a.paused),
+    pausedAt: (a.paused_at as string | null) ?? null,
+    pausedReason: (a.paused_reason as string | null) ?? null,
+    pausedUntil: (a.paused_until as string | null) ?? null,
+    spendCaps: {
+      hourlyUsd: (caps.hourly_usd as string | null) ?? null,
+      dailyUsd: (caps.daily_usd as string | null) ?? null,
+    },
+    insertedAt: a.inserted_at as string,
+  };
+}
+
+function parseSpendWindow(w: unknown): AgentSpend["hourly"] {
+  const r = (w as Raw) ?? {};
+  return {
+    spentUsd: (r.spent_usd as string) ?? "0",
+    capUsd: (r.cap_usd as string | null) ?? null,
+    resetsAt: r.resets_at as string,
+    unpriced: (r.unpriced as AgentSpend["hourly"]["unpriced"]) ?? [],
+  };
+}
+
+function usd(cap: SpendCap): string | null {
+  return cap === null ? null : String(cap);
+}
+
+/** The body of `PUT /api/v2/agents/:agent`. */
+export function definitionBody(
+  subagents: AgentDefinition[],
+  options: DefineOptions = {},
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    subagents: subagents.map(agentBody),
+    channels: channelsBody(options.channels),
+  };
+  if (options.name !== undefined) body.name = options.name;
+  return body;
+}
+
+function channelsBody(channels: Channels | undefined): Record<string, unknown>[] {
+  if (!channels) return [];
+  if (Array.isArray(channels)) return channels.map((c) => ({ ...c }));
+  return Object.entries(channels).map(([name, to]) => ({ name, to: [...to] }));
+}
+
+function originRefused(err: unknown): boolean {
+  if (!(err instanceof NornsApiError) || err.status !== 422) return false;
+  const body = err.body as { error?: unknown } | undefined;
+  return typeof body?.error === "object" && body.error !== null && "origin_run_id" in body.error;
 }

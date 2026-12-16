@@ -68,6 +68,8 @@ export interface ToolTask {
   subagent_id?: number;
   run_id?: number;
   idempotency_key?: string;
+  /** Who the run acts for, as Norns verified it. */
+  caller?: Record<string, unknown>;
 }
 
 export interface Usage {
