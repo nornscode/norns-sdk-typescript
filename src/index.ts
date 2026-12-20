@@ -72,6 +72,7 @@ export {
 export type {
   AgentInfo,
   AgentSpend,
+  AgentStatus,
   AppAgent,
   Conversation,
   MessageResult,

@@ -20,6 +20,8 @@ the new agent options.
 - `client.runs.recordOutcome()`, `runs.outcomes()`, `runs.cancel()`, and
   `runs.list({ outcome })`.
 - `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
+- `client.agents.delete()`, `restore()`, `status()` and `runs()`: archive,
+  restore, inspect and list the runs of a subagent.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
 
 ### Changed
