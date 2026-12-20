@@ -20,6 +20,10 @@ the new agent options.
 - `client.runs.recordOutcome()`, `runs.outcomes()`, `runs.cancel()`, and
   `runs.list({ outcome })`.
 - `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
+- `client.listAgentRecords()`, `createAgent()`, `getAgentRecord()`, `deleteAgent()`,
+  `restoreAgent()`, `getAgentDefinition()` and `listAgentVersions()`: the
+  `/api/v2/agents` operations. `agents.list()`/`agents.get()` still read
+  subagents.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
 
 ### Changed

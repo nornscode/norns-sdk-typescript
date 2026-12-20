@@ -185,6 +185,20 @@ await client.spend("pls");                        // this hour's and today's spe
 
 `define` pushes the whole definition as the Agent's next version and archives subagents an earlier push declared and this one leaves out. A worker does the same on start with `new NornsWorker({ agents, definition: { agent: "pls", channels } })`. Over a spend cap, the run fails with `budget_exceeded` and the Agent pauses until the hour or day ends. Setting caps needs a key over every Agent.
 
+The Agents themselves (`client.agents` is the subagents):
+
+```ts
+const agents = await client.listAgentRecords({ archived: false });
+const agent = await client.createAgent({ slug: "pls", name: "pls" }); // only what you pass is sent
+await client.getAgentRecord("pls");               // with its subagents
+await client.getAgentDefinition("pls");           // latest version; NotFoundError if none yet
+await client.listAgentVersions("pls");
+await client.deleteAgent("pls", { force: true }); // archives if it ever held a subagent
+await client.restoreAgent("pls");                 // { ...agent, restored, skipped }
+```
+
+Deleting and restoring need a key over every Agent; a creator key gets a 403 (`NornsApiError`).
+
 ## Tools
 
 `tool()` takes a [Zod](https://zod.dev) schema for `input`. The JSON Schema the model sees is derived from it, `execute` receives the parsed, typed object, and a call that fails validation is reported back to the model as an error rather than reaching your code.
