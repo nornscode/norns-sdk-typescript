@@ -892,3 +892,36 @@ export interface StandIns {
   /** Seconds the stand-ins last (300). */
   expiresIn: number;
 }
+
+export interface ListEventsOptions {
+  /** Only events with this name. */
+  event?: string;
+  /** Default 50; the server clamps it to 1..200. */
+  limit?: number;
+}
+
+/** One delivery of an event to a trigger. Raw snake_case fields, as the server sends them. */
+export interface EventDelivery {
+  trigger_id: number | null;
+  /** `pending`, `delivered`, `failed` or `dropped`. */
+  status: string;
+  run_id: number | null;
+  attempts: number;
+  /** The last error word (`busy`, ...), if any. */
+  error: string | null;
+}
+
+/** An event as `listEvents()` returns it. Raw snake_case fields, as the server sends them. */
+export interface EventRecord {
+  id: number;
+  /** The event name. */
+  event: string;
+  payload: Record<string, unknown> | null;
+  source: string | null;
+  /** Slug of the agent that published it, if any. */
+  agent: string | null;
+  run_id: number | null;
+  /** ISO 8601 time the event was recorded. */
+  at: string;
+  deliveries: EventDelivery[];
+}

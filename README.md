@@ -298,6 +298,12 @@ const s = await client.standIns("pls", ["github"], { person: "ann" });
 s.standIns.github;                                     // "nst_..."; lasts s.expiresIn seconds
 ```
 
+List recent events (newest first, with deliveries):
+
+```ts
+await client.listEvents({ event: "deploy.done", limit: 20 });
+```
+
 Serverless worker admin needs a key over all agents; any other key gets a 403.
 
 ### Grants and goals
