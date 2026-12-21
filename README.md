@@ -259,6 +259,25 @@ await client.updateHook(h.id, { messagePath: null }); // null clears it
 await client.deleteHook(h.id);
 ```
 
+### Sessions, keys and workers
+
+```ts
+await client.listSessions({ limit: 50, archived: false, subagents: false });
+const s = await client.getSession(12);                  // with messages and runs
+await client.updateSession(12, { title: "Billing" });  // null clears the title
+await client.deleteSession(12);                         // archives; 409 while a run is active
+await client.deleteSession(12, { force: true });        // archive anyway
+await client.restoreSession(12);
+
+const k = await client.createKey({ name: "ci", scope: { kind: "api", agents: "all" } });
+k.token;                                                // shown once; listKeys() never has it
+await client.listKeys();
+await client.deleteKey("ci");                           // by name
+await client.listWorkers();                             // connected workers, not serverless ones
+```
+
+Key and worker admin need a key over all agents; any other key gets a 403.
+
 ### Grants and goals
 
 ```ts

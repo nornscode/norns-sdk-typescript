@@ -27,6 +27,13 @@ the new agent options.
   (`messagePath` and `conversationKeyPath` are sent only when the key is
   present; `null` clears them) and `deleteHook()`. The server generates the
   token.
+- `client.listSessions()`, `getSession()`, `updateSession()` (`title: null`
+  clears it), `deleteSession()` (archives; a 409 `NornsApiError` while the
+  latest run is active unless `force: true`) and `restoreSession()`.
+- `client.createKey()` (the `token` is returned once), `listKeys()`,
+  `deleteKey()` (by name) and `listWorkers()` (connected workers; serverless
+  ones are not listed). Key and worker admin need a key over all agents, else
+  403.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.

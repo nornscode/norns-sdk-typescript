@@ -711,3 +711,105 @@ export interface UpdateHookOptions {
   signingSecret?: string;
   enabled?: boolean;
 }
+
+// --- Sessions, keys and workers ---
+
+/** How a session's run ended, as listed on a single session. */
+export interface SessionRun {
+  id: number;
+  status: string;
+}
+
+/** A conversation across subagents; its id is the conversation id. */
+export interface Session {
+  id: number;
+  key: string;
+  subagentId: number;
+  subagentName: string | null;
+  gardId: number | null;
+  messageCount: number;
+  summary: string | null;
+  title: string | null;
+  /** The live state of its process, or `"stopped"`. */
+  status: string;
+  /** The latest run. */
+  run: Run | null;
+  /** The first user turn's content. */
+  firstMessage: unknown;
+  /** Set while the session is archived. */
+  archivedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on `getSession()`. */
+  messages?: Record<string, unknown>[];
+  /** Only on `getSession()`. */
+  runs?: SessionRun[];
+}
+
+export interface ListSessionsOptions {
+  /** The server defaults to 100 and caps at 500. */
+  limit?: number;
+  /** `true` lists only the archived sessions. */
+  archived?: boolean;
+  /** `false` leaves out sub-subagent conversations. */
+  subagents?: boolean;
+}
+
+/** `title` is sent whenever the key is present; `null` or blank clears it. */
+export interface UpdateSessionOptions {
+  title?: string | null;
+}
+
+export interface DeleteSessionOptions {
+  /** Archive even while the latest run is active (otherwise a 409). */
+  force?: boolean;
+}
+
+/** What a key may reach. */
+export type ApiKeyScope =
+  | {
+      kind: "api";
+      /** `"all"`, `"created"` (a creator key) or a list of agent ids or slugs. */
+      agents: "all" | "created" | (number | string)[];
+      actsForPeople?: boolean;
+    }
+  | {
+      kind: "worker";
+      gardId: number;
+      /** A non-empty subset of `"llm"` and `"tools"`. */
+      capabilities: string[];
+    };
+
+export interface ApiKey {
+  name: string;
+  /** The scope as the server stores it (wire shape). */
+  scope: Record<string, unknown>;
+  insertedAt: string;
+}
+
+/** A key as created: `token` is shown only here, once. */
+export interface CreatedApiKey extends ApiKey {
+  token: string;
+}
+
+export interface CreateKeyOptions {
+  /** 1 to 100 characters, unique in the account. */
+  name: string;
+  scope: ApiKeyScope;
+}
+
+/** A worker currently connected to the account. */
+export interface ConnectedWorker {
+  workerId: string;
+  capabilities: string[];
+  /** Tool names. */
+  tools: string[];
+  toolCount: number;
+  packs: { pack: string; tools: string[] }[] | Record<string, unknown>[];
+  gard: unknown;
+  agents: unknown;
+  shared: boolean;
+  draining: boolean;
+  serverless: boolean;
+  connectedAt: string | null;
+}
