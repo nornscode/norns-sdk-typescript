@@ -205,6 +205,21 @@ await client.restoreAgent("pls");                 // { ...agent, restored, skipp
 
 Deleting and restoring need a key over every Agent; a creator key gets a 403 (`NornsApiError`).
 
+### Connectors and connections
+
+```ts
+await client.listConnectors();
+const c = await client.createConnection({ name: "support", connector: "slack", secrets: { bot_token } });
+await client.listConnections();
+await client.getConnection(c.id);                       // { ...connection, bindings }
+await client.updateConnection(c.id, { enabled: false });
+await client.updateConnection(c.id, { agent: null });   // any agent; leave `agent` out to change nothing
+await client.listConnectionMessages(c.id, { limit: 20 });
+const r = await client.createConnectionRoute(c.id, { subagent: "mgr", match: { dm: true }, conversation: "chat" });
+await client.deleteConnectionRoute(c.id, r.id);
+await client.deleteConnection(c.id);
+```
+
 ### Grants and goals
 
 ```ts

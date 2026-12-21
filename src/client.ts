@@ -9,6 +9,18 @@ import {
   NotFoundError,
   StreamClosedError,
 } from "./errors.js";
+import type {
+  Connection,
+  ConnectionBinding,
+  ConnectionDetail,
+  ConnectionMessage,
+  ConnectionRoute,
+  Connector,
+  CreateConnectionOptions,
+  CreateConnectionRouteOptions,
+  RouteMatch,
+  UpdateConnectionOptions,
+} from "./types.js";
 import {
   type AgentDefinitionVersion,
   type AgentInfo,
@@ -1035,6 +1047,116 @@ export class NornsClient {
     }
     return json as T;
   }
+
+  // --- Connectors and connections ---
+
+  /** The connector kinds a connection can be made from. */
+  async listConnectors(): Promise<Connector[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/connectors");
+    return res.data.map(parseConnector);
+  }
+
+  /** Create a connection. Only the options given are sent; the server validates them. */
+  async createConnection(options: CreateConnectionOptions): Promise<Connection> {
+    const body: Raw = { name: options.name, connector: options.connector };
+    if (options.config !== undefined) body.config = options.config;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.hosted !== undefined) body.hosted = options.hosted;
+    if (options.secrets !== undefined) body.secrets = options.secrets;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/connections", { body });
+    return parseConnection(res.data);
+  }
+
+  /** The connections this key can see. */
+  async listConnections(): Promise<Connection[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/connections");
+    return res.data.map(parseConnection);
+  }
+
+  /** One connection, with its bindings. */
+  async getConnection(id: number | string): Promise<ConnectionDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/connections/${encodeURIComponent(String(id))}`,
+    );
+    return {
+      ...parseConnection(res.data),
+      bindings: ((res.data.bindings as Raw[]) ?? []).map(parseConnectionBinding),
+    };
+  }
+
+  /**
+   * Change a connection. Only the options given are sent. `agent` is sent
+   * whenever the key is present, even as `null`: `null` or `""` opens the
+   * connection to any Agent; leaving it out changes nothing.
+   */
+  async updateConnection(
+    id: number | string,
+    options: UpdateConnectionOptions,
+  ): Promise<Connection> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.config !== undefined) body.config = options.config;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.hosted !== undefined) body.hosted = options.hosted;
+    if (options.secrets !== undefined) body.secrets = options.secrets;
+    if ("agent" in options) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/connections/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseConnection(res.data);
+  }
+
+  /** Delete a connection. */
+  async deleteConnection(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/connections/${encodeURIComponent(String(id))}`);
+  }
+
+  /** Recent messages through a connection. The server defaults `limit` to 50 and clamps it to 1..200. */
+  async listConnectionMessages(
+    id: number | string,
+    options: { limit?: number } = {},
+  ): Promise<ConnectionMessage[]> {
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/messages`,
+      { query: options.limit !== undefined ? { limit: options.limit } : undefined },
+    );
+    return res.data.map(parseConnectionMessage);
+  }
+
+  /**
+   * Route a connection's messages to a subagent. An unknown `subagent` is a
+   * 422 (`NornsApiError`).
+   */
+  async createConnectionRoute(
+    id: number | string,
+    options: CreateConnectionRouteOptions,
+  ): Promise<ConnectionRoute> {
+    const body: Raw = { subagent: options.subagent };
+    if (options.agent !== undefined) body.agent = options.agent;
+    if (options.match !== undefined) body.match = cleanRouteMatch(options.match);
+    if (options.conversation !== undefined) body.conversation = options.conversation;
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/routes`,
+      { body },
+    );
+    return parseConnectionRoute(res.data);
+  }
+
+  /** Delete a route from a connection. */
+  async deleteConnectionRoute(id: number | string, routeId: number | string): Promise<void> {
+    await this.#request(
+      "DELETE",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/routes/${encodeURIComponent(String(routeId))}`,
+    );
+  }
+
+  // --- End connectors and connections ---
 }
 
 // --- Helpers ---
@@ -1397,4 +1519,90 @@ function parseAgentDefinitionVersion(v: Raw): AgentDefinitionVersion {
   };
   if (v.definition !== undefined) version.definition = (v.definition as Raw) ?? {};
   return version;
+}
+
+// --- Parsers: connectors and connections ---
+
+function parseConnector(c: Raw): Connector {
+  return {
+    name: c.name as string,
+    title: (c.title as string) ?? (c.name as string),
+    summary: (c.summary as string) ?? "",
+    needs: (c.needs as string) ?? "",
+    secrets: (c.secrets as unknown[]) ?? [],
+    config: (c.config as unknown[]) ?? [],
+    served: (c.served as boolean) ?? false,
+    hosted: (c.hosted as boolean) ?? false,
+    firstParty: (c.first_party as boolean) ?? false,
+  };
+}
+
+function parseConnection(c: Raw): Connection {
+  return {
+    id: c.id as number,
+    name: c.name as string,
+    connector: c.connector as string,
+    agentId: (c.agent_id as number | null) ?? null,
+    config: (c.config as Raw) ?? {},
+    secretsSet: (c.secrets_set as string[]) ?? [],
+    enabled: c.enabled as boolean,
+    hosted: (c.hosted as boolean) ?? false,
+    status: (c.status as string | null) ?? null,
+    statusDetail: (c.status_detail as string | null) ?? null,
+    statusAt: (c.status_at as string | null) ?? null,
+    identity: c.identity ?? null,
+    gateway: (c.gateway as string | null) ?? null,
+    insertedAt: c.inserted_at as string,
+    updatedAt: c.updated_at as string,
+  };
+}
+
+function parseConnectionBinding(b: Raw): ConnectionBinding {
+  return {
+    agent: b.agent as string,
+    agentId: b.agent_id as number,
+    channel: (b.channel as string | null) ?? null,
+    subagent: (b.subagent as string | null) ?? null,
+    match: (b.match as Raw | null) ?? null,
+    routeId: (b.route_id as number | null) ?? null,
+  };
+}
+
+function parseConnectionMessage(m: Raw): ConnectionMessage {
+  return {
+    id: m.id as number,
+    direction: m.direction as string,
+    status: m.status as string,
+    text: (m.text as string | null) ?? null,
+    detail: m.detail ?? null,
+    address: m.address ?? null,
+    channel: (m.channel as string | null) ?? null,
+    conversationKey: (m.conversation_key as string | null) ?? null,
+    agentId: (m.agent_id as number | null) ?? null,
+    subagentId: (m.subagent_id as number | null) ?? null,
+    runId: (m.run_id as number | null) ?? null,
+    insertedAt: m.inserted_at as string,
+  };
+}
+
+function parseConnectionRoute(r: Raw): ConnectionRoute {
+  return {
+    id: r.id as number,
+    agent: r.agent as string,
+    agentId: r.agent_id as number,
+    subagent: r.subagent as string,
+    match: (r.match as Raw | null) ?? null,
+    conversation: (r.conversation as string | null) ?? null,
+    insertedAt: r.inserted_at as string,
+  };
+}
+
+/** Keep only the keys a route match understands. */
+function cleanRouteMatch(match: RouteMatch): Raw {
+  const out: Raw = {};
+  if (match.dm !== undefined) out.dm = match.dm;
+  if (match.mention !== undefined) out.mention = match.mention;
+  if (match.chats !== undefined) out.chats = match.chats;
+  if (match.senders !== undefined) out.senders = match.senders;
+  return out;
 }

@@ -338,3 +338,127 @@ export interface AgentDefinitionVersion {
   /** Only on `getAgentDefinition()`, not in the version list. */
   definition?: Record<string, unknown>;
 }
+
+// --- Connectors and connections ---
+
+/** A connector kind a connection can be made from, as `listConnectors()` returns it. */
+export interface Connector {
+  name: string;
+  title: string;
+  summary: string;
+  needs: string;
+  secrets: unknown[];
+  config: unknown[];
+  /** A gateway serving this connector is connected. */
+  served: boolean;
+  hosted: boolean;
+  firstParty: boolean;
+}
+
+/** A messaging identity an Account's Agents share. Secrets are never returned, only their names. */
+export interface Connection {
+  id: number;
+  name: string;
+  connector: string;
+  /** The Agent that may use it; null when any Agent may. */
+  agentId: number | null;
+  config: Record<string, unknown>;
+  secretsSet: string[];
+  enabled: boolean;
+  hosted: boolean;
+  status: string | null;
+  statusDetail: string | null;
+  statusAt: string | null;
+  identity: unknown;
+  gateway: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+/** Where a connection's messages go, as `getConnection()` lists it. */
+export interface ConnectionBinding {
+  agent: string;
+  agentId: number;
+  channel: string | null;
+  subagent: string | null;
+  match: Record<string, unknown> | null;
+  routeId: number | null;
+}
+
+/** One connection with its bindings, as `getConnection()` returns it. */
+export interface ConnectionDetail extends Connection {
+  bindings: ConnectionBinding[];
+}
+
+/** A message through a connection. */
+export interface ConnectionMessage {
+  id: number;
+  direction: string;
+  status: string;
+  text: string | null;
+  detail: unknown;
+  address: unknown;
+  channel: string | null;
+  conversationKey: string | null;
+  agentId: number | null;
+  subagentId: number | null;
+  runId: number | null;
+  insertedAt: string;
+}
+
+/** A route from a connection to a subagent. */
+export interface ConnectionRoute {
+  id: number;
+  agent: string;
+  agentId: number;
+  subagent: string;
+  match: Record<string, unknown> | null;
+  conversation: string | null;
+  insertedAt: string;
+}
+
+/** How a route groups messages into conversations. */
+export type RouteConversation = "thread" | "chat" | "sender";
+
+/** What a route matches: direct messages, mentions, and/or listed chats or senders. */
+export interface RouteMatch {
+  dm?: boolean;
+  mention?: boolean;
+  chats?: string[];
+  senders?: string[];
+}
+
+export interface CreateConnectionOptions {
+  name: string;
+  connector: string;
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+  hosted?: boolean;
+  /** Write-only: lowercase names to strings, never returned. */
+  secrets?: Record<string, string>;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the connection. */
+  agent?: number | string;
+}
+
+export interface UpdateConnectionOptions {
+  name?: string;
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+  hosted?: boolean;
+  secrets?: Record<string, string>;
+  /**
+   * Who may use the connection. Sent only when the key is present: an Agent id
+   * or slug restricts it; `null` or `""` opens it to any Agent (a key over
+   * every Agent only). Leave the key out to change nothing.
+   */
+  agent?: number | string | null;
+}
+
+export interface CreateConnectionRouteOptions {
+  /** The subagent's name; an unknown one is a 422. */
+  subagent: string;
+  /** The subagent's Agent, by id or slug. */
+  agent?: number | string;
+  match?: RouteMatch;
+  conversation?: RouteConversation;
+}
