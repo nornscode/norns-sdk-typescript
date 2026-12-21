@@ -888,3 +888,223 @@ describe("NornsClient agent records", () => {
     expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/3/versions" });
   });
 });
+
+describe("connectors and connections", () => {
+  const conn = {
+    id: 4,
+    name: "support",
+    connector: "slack",
+    agent_id: null,
+    config: {},
+    secrets_set: ["bot_token"],
+    enabled: true,
+    hosted: false,
+    status: "connected",
+    status_detail: null,
+    status_at: null,
+    identity: null,
+    gateway: null,
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+
+  it("lists connectors", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connectors", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              name: "slack",
+              title: "Slack",
+              summary: "s",
+              needs: "n",
+              secrets: [],
+              config: [],
+              served: true,
+              hosted: false,
+              first_party: true,
+            },
+          ],
+        },
+      },
+    ]);
+    const list = await client.listConnectors();
+    expect(list[0]).toMatchObject({ name: "slack", served: true, firstParty: true });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connectors" });
+  });
+
+  it("creates a connection sending only given fields", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/connections", [{ status: 201, body: { data: conn } }]);
+    const c = await client.createConnection({
+      name: "support",
+      connector: "slack",
+      secrets: { bot_token: "x" },
+      enabled: false,
+      agent: "pls",
+    });
+    expect(c).toMatchObject({ id: 4, secretsSet: ["bot_token"], agentId: null });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/connections",
+      body: {
+        name: "support",
+        connector: "slack",
+        secrets: { bot_token: "x" },
+        enabled: false,
+        agent: "pls",
+      },
+    });
+    api.scripted.set("POST /api/v2/connections", [{ status: 201, body: { data: conn } }]);
+    await client.createConnection({ name: "a", connector: "slack" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "a", connector: "slack" });
+  });
+
+  it("lists and gets connections", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connections", [{ status: 200, body: { data: [conn] } }]);
+    expect(await client.listConnections()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connections" });
+
+    api.scripted.set("GET /api/v2/connections/4", [
+      {
+        status: 200,
+        body: {
+          data: {
+            ...conn,
+            bindings: [
+              {
+                agent: "pls",
+                agent_id: 1,
+                channel: "c",
+                subagent: "mgr",
+                match: { dm: true },
+                route_id: 9,
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    const d = await client.getConnection(4);
+    expect(d.bindings[0]).toMatchObject({ agent: "pls", routeId: 9, match: { dm: true } });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connections/4" });
+  });
+
+  it("sends agent on update only when the key is present", async () => {
+    const { client, api } = makeClient();
+    for (const key of ["PATCH /api/v2/connections/4"]) {
+      api.scripted.set(key, [
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+      ]);
+    }
+    await client.updateConnection(4, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({ method: "PATCH", path: "/api/v2/connections/4" });
+    expect(api.requests.at(-1)?.body).toEqual({ enabled: false });
+
+    await client.updateConnection(4, { agent: null });
+    expect(api.requests.at(-1)?.body).toEqual({ agent: null });
+
+    await client.updateConnection(4, { agent: "" });
+    expect(api.requests.at(-1)?.body).toEqual({ agent: "" });
+
+    await client.updateConnection(4, { name: "n", agent: "pls" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "n", agent: "pls" });
+  });
+
+  it("deletes a connection", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/connections/a%2Fb", [{ status: 204, body: undefined }]);
+    await client.deleteConnection("a/b");
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/connections/a%2Fb",
+    });
+  });
+
+  it("lists messages with limit as a query param", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connections/4/messages", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: 1,
+              direction: "in",
+              status: "ok",
+              text: "hi",
+              conversation_key: "k",
+              run_id: 7,
+              inserted_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      },
+      { status: 200, body: { data: [] } },
+    ]);
+    const msgs = await client.listConnectionMessages(4, { limit: 5 });
+    expect(msgs[0]).toMatchObject({ id: 1, text: "hi", conversationKey: "k", runId: 7 });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/connections/4/messages",
+      query: "?limit=5",
+    });
+    await client.listConnectionMessages(4);
+    expect(api.requests.at(-1)?.query).toBe("");
+  });
+
+  it("creates and deletes routes", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/connections/4/routes", [
+      {
+        status: 201,
+        body: {
+          data: {
+            id: 9,
+            agent: "pls",
+            agent_id: 1,
+            subagent: "mgr",
+            match: { dm: true },
+            conversation: "chat",
+            inserted_at: "2026-12-01T00:00:00Z",
+          },
+        },
+      },
+      { status: 422, body: { error: { subagent: ["is not a live subagent of the Agent"] } } },
+    ]);
+    const route = await client.createConnectionRoute(4, {
+      subagent: "mgr",
+      agent: "pls",
+      match: { dm: true, mention: false, chats: ["c1"], senders: ["u1"] },
+      conversation: "chat",
+    });
+    expect(route).toMatchObject({ id: 9, agentId: 1, conversation: "chat" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/connections/4/routes",
+      body: {
+        subagent: "mgr",
+        agent: "pls",
+        match: { dm: true, mention: false, chats: ["c1"], senders: ["u1"] },
+        conversation: "chat",
+      },
+    });
+    await expect(client.createConnectionRoute(4, { subagent: "nope" })).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(api.requests.at(-1)?.body).toEqual({ subagent: "nope" });
+
+    api.scripted.set("DELETE /api/v2/connections/4/routes/9", [{ status: 204, body: undefined }]);
+    await client.deleteConnectionRoute(4, 9);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/connections/4/routes/9",
+    });
+  });
+});

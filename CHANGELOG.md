@@ -8,6 +8,11 @@ Needs a Norns with these features (norns PRs 118-127). Older servers ignore
 the new agent options.
 
 ### Added
+- `client.listConnectors()`, `createConnection()`, `listConnections()`,
+  `getConnection()`, `updateConnection()` (`agent` is sent only when the key is
+  present; `null` or `""` means any agent), `deleteConnection()`,
+  `listConnectionMessages()`, `createConnectionRoute()` and
+  `deleteConnectionRoute()`.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.
