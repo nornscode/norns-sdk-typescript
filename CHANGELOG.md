@@ -8,6 +8,39 @@ Needs a Norns with these features (norns PRs 118-127). Older servers ignore
 the new agent options.
 
 ### Added
+- `client.listConnectors()`, `createConnection()`, `listConnections()`,
+  `getConnection()`, `updateConnection()` (`agent` is sent only when the key is
+  present; `null` or `""` means any agent), `deleteConnection()`,
+  `listConnectionMessages()`, `createConnectionRoute()` and
+  `deleteConnectionRoute()`.
+- `client.createOAuthProvider()`, `listOAuthProviders()`, `getOAuthProvider()`,
+  `updateOAuthProvider()` (`userinfoUrl` is sent only when the key is present;
+  `null` clears it), `deleteOAuthProvider()`, `listOAuthGrants()`,
+  `deleteOAuthGrant()`, `createCredential()`, `listCredentials()`,
+  `getCredential()`, `updateCredential()` and `deleteCredential()`. Secrets are
+  write-only; responses carry `clientSecretSet` / `secretSet`.
+- `client.createTrigger()`, `listTriggers()`, `getTrigger()`, `updateTrigger()`
+  (`cron`, `event`, `conversationKey`, `fireAt` and `postTo` are sent only when
+  the key is present; `null` clears them), `deleteTrigger()`, `fireTrigger()`
+  (a busy agent is a 409 `NornsApiError`) and `sendEvent()`.
+- `client.createHook()`, `listHooks()`, `getHook()`, `updateHook()`
+  (`messagePath` and `conversationKeyPath` are sent only when the key is
+  present; `null` clears them) and `deleteHook()`. The server generates the
+  token.
+- `client.listSessions()`, `getSession()`, `updateSession()` (`title: null`
+  clears it), `deleteSession()` (archives; a 409 `NornsApiError` while the
+  latest run is active unless `force: true`) and `restoreSession()`.
+- `client.createKey()` (the `token` is returned once), `listKeys()`,
+  `deleteKey()` (by name) and `listWorkers()` (connected workers; serverless
+  ones are not listed). Key and worker admin need a key over all agents, else
+  403.
+- `client.createServerlessWorker()` (the server-generated `secret` is in the
+  create response only; there is no secret option), `listServerlessWorkers()`,
+  `getServerlessWorker()`, `updateServerlessWorker()` (only the fields given
+  are sent), `deleteServerlessWorker()` and `wakeServerlessWorker()` (202: the
+  wake is queued). Ids are the numeric `id`; all need a key over all agents,
+  else 403. `client.standIns()` returns short-lived stand-ins for credentials
+  used outside a run.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.

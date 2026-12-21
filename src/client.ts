@@ -9,6 +9,51 @@ import {
   NotFoundError,
   StreamClosedError,
 } from "./errors.js";
+import type {
+  ApiKey,
+  ApiKeyScope,
+  ConnectedWorker,
+  Connection,
+  ConnectionBinding,
+  ConnectionDetail,
+  ConnectionMessage,
+  ConnectionRoute,
+  Connector,
+  CreateConnectionOptions,
+  CreateConnectionRouteOptions,
+  CreateCredentialOptions,
+  CreatedApiKey,
+  CreateHookOptions,
+  CreateKeyOptions,
+  CreateOAuthProviderOptions,
+  CreateServerlessWorkerOptions,
+  CreateTriggerOptions,
+  Credential,
+  DeleteSessionOptions,
+  FireTriggerResult,
+  Hook,
+  ListSessionsOptions,
+  ListTriggersOptions,
+  OAuthGrant,
+  OAuthProvider,
+  RouteMatch,
+  SendEventResult,
+  ServerlessWorker,
+  ServerlessWorkerTool,
+  Session,
+  SessionRun,
+  StandIns,
+  StandInsOptions,
+  Trigger,
+  UpdateConnectionOptions,
+  UpdateCredentialOptions,
+  UpdateHookOptions,
+  UpdateOAuthProviderOptions,
+  UpdateServerlessWorkerOptions,
+  UpdateSessionOptions,
+  UpdateTriggerOptions,
+  WakeServerlessWorkerResult,
+} from "./types.js";
 import {
   type AgentDefinitionVersion,
   type AgentInfo,
@@ -1234,6 +1279,686 @@ export class NornsClient {
     }
     return json as T;
   }
+
+  // --- Connectors and connections ---
+
+  /** The connector kinds a connection can be made from. */
+  async listConnectors(): Promise<Connector[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/connectors");
+    return res.data.map(parseConnector);
+  }
+
+  /** Create a connection. Only the options given are sent; the server validates them. */
+  async createConnection(options: CreateConnectionOptions): Promise<Connection> {
+    const body: Raw = { name: options.name, connector: options.connector };
+    if (options.config !== undefined) body.config = options.config;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.hosted !== undefined) body.hosted = options.hosted;
+    if (options.secrets !== undefined) body.secrets = options.secrets;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/connections", { body });
+    return parseConnection(res.data);
+  }
+
+  /** The connections this key can see. */
+  async listConnections(): Promise<Connection[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/connections");
+    return res.data.map(parseConnection);
+  }
+
+  /** One connection, with its bindings. */
+  async getConnection(id: number | string): Promise<ConnectionDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/connections/${encodeURIComponent(String(id))}`,
+    );
+    return {
+      ...parseConnection(res.data),
+      bindings: ((res.data.bindings as Raw[]) ?? []).map(parseConnectionBinding),
+    };
+  }
+
+  /**
+   * Change a connection. Only the options given are sent. `agent` is sent
+   * whenever the key is present, even as `null`: `null` or `""` opens the
+   * connection to any Agent; leaving it out changes nothing.
+   */
+  async updateConnection(
+    id: number | string,
+    options: UpdateConnectionOptions,
+  ): Promise<Connection> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.config !== undefined) body.config = options.config;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.hosted !== undefined) body.hosted = options.hosted;
+    if (options.secrets !== undefined) body.secrets = options.secrets;
+    if ("agent" in options) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/connections/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseConnection(res.data);
+  }
+
+  /** Delete a connection. */
+  async deleteConnection(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/connections/${encodeURIComponent(String(id))}`);
+  }
+
+  /** Recent messages through a connection. The server defaults `limit` to 50 and clamps it to 1..200. */
+  async listConnectionMessages(
+    id: number | string,
+    options: { limit?: number } = {},
+  ): Promise<ConnectionMessage[]> {
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/messages`,
+      { query: options.limit !== undefined ? { limit: options.limit } : undefined },
+    );
+    return res.data.map(parseConnectionMessage);
+  }
+
+  /**
+   * Route a connection's messages to a subagent. An unknown `subagent` is a
+   * 422 (`NornsApiError`).
+   */
+  async createConnectionRoute(
+    id: number | string,
+    options: CreateConnectionRouteOptions,
+  ): Promise<ConnectionRoute> {
+    const body: Raw = { subagent: options.subagent };
+    if (options.agent !== undefined) body.agent = options.agent;
+    if (options.match !== undefined) body.match = cleanRouteMatch(options.match);
+    if (options.conversation !== undefined) body.conversation = options.conversation;
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/routes`,
+      { body },
+    );
+    return parseConnectionRoute(res.data);
+  }
+
+  /** Delete a route from a connection. */
+  async deleteConnectionRoute(id: number | string, routeId: number | string): Promise<void> {
+    await this.#request(
+      "DELETE",
+      `/api/v2/connections/${encodeURIComponent(String(id))}/routes/${encodeURIComponent(String(routeId))}`,
+    );
+  }
+
+  // --- End connectors and connections ---
+
+  // --- OAuth providers, grants and credentials ---
+
+  /**
+   * Register an OAuth app. Only the options given are sent; the server
+   * validates them. `clientSecret` is write-only: responses carry only
+   * `clientSecretSet`.
+   */
+  async createOAuthProvider(options: CreateOAuthProviderOptions = {}): Promise<OAuthProvider> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.preset !== undefined) body.preset = options.preset;
+    if (options.authorizeUrl !== undefined) body.authorize_url = options.authorizeUrl;
+    if (options.tokenUrl !== undefined) body.token_url = options.tokenUrl;
+    if (options.userinfoUrl !== undefined) body.userinfo_url = options.userinfoUrl;
+    if (options.clientId !== undefined) body.client_id = options.clientId;
+    if (options.clientSecret !== undefined) body.client_secret = options.clientSecret;
+    if (options.scopes !== undefined) body.scopes = options.scopes;
+    if (options.authParams !== undefined) body.auth_params = options.authParams;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/oauth/providers", { body });
+    return parseOAuthProvider(res.data);
+  }
+
+  /** The OAuth apps this key can see. The server takes no filters. */
+  async listOAuthProviders(): Promise<OAuthProvider[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/oauth/providers");
+    return res.data.map(parseOAuthProvider);
+  }
+
+  /** One OAuth app. The secret is never returned, only `clientSecretSet`. */
+  async getOAuthProvider(id: number | string): Promise<OAuthProvider> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`,
+    );
+    return parseOAuthProvider(res.data);
+  }
+
+  /**
+   * Change an OAuth app. Only the options given are sent. `userinfoUrl` is
+   * sent whenever the key is present, even as `null`, which clears it (a
+   * preset's own value is filled in again); leaving it out changes nothing.
+   * The preset and the agent cannot be changed.
+   */
+  async updateOAuthProvider(
+    id: number | string,
+    options: UpdateOAuthProviderOptions,
+  ): Promise<OAuthProvider> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.authorizeUrl !== undefined) body.authorize_url = options.authorizeUrl;
+    if (options.tokenUrl !== undefined) body.token_url = options.tokenUrl;
+    if ("userinfoUrl" in options) body.userinfo_url = options.userinfoUrl;
+    if (options.clientId !== undefined) body.client_id = options.clientId;
+    if (options.clientSecret !== undefined) body.client_secret = options.clientSecret;
+    if (options.scopes !== undefined) body.scopes = options.scopes;
+    if (options.authParams !== undefined) body.auth_params = options.authParams;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseOAuthProvider(res.data);
+  }
+
+  /** Delete an OAuth app. */
+  async deleteOAuthProvider(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`);
+  }
+
+  /** The grants people made with this key's OAuth apps. The server takes no filters. */
+  async listOAuthGrants(): Promise<OAuthGrant[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/oauth/grants");
+    return res.data.map(parseOAuthGrant);
+  }
+
+  /** Revoke a grant. */
+  async deleteOAuthGrant(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/oauth/grants/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Create a credential: a secret tools use through the gateway without
+   * seeing it. Only the options given are sent; the server validates them.
+   * `secret` is write-only: responses carry only `secretSet`.
+   */
+  async createCredential(options: CreateCredentialOptions): Promise<Credential> {
+    const body: Raw = { name: options.name };
+    if (options.hosts !== undefined) body.hosts = options.hosts;
+    if (options.oauthProvider !== undefined) body.oauth_provider = options.oauthProvider;
+    if (options.kind !== undefined) body.kind = options.kind;
+    if (options.appId !== undefined) body.app_id = options.appId;
+    if (options.secret !== undefined) body.secret = options.secret;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/credentials", { body });
+    return parseCredential(res.data);
+  }
+
+  /** The credentials this key can see, without their secrets. The server takes no filters. */
+  async listCredentials(): Promise<Credential[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/credentials");
+    return res.data.map(parseCredential);
+  }
+
+  /** One credential. The secret is never returned, only `secretSet`. */
+  async getCredential(id: number | string): Promise<Credential> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/credentials/${encodeURIComponent(String(id))}`,
+    );
+    return parseCredential(res.data);
+  }
+
+  /**
+   * Change a credential's `hosts` or `appId`, or rotate its `secret`. Only
+   * the options given are sent. Nothing can be cleared: the server keeps the
+   * stored `appId` when it is null or empty, and `hosts` must stay non-empty.
+   */
+  async updateCredential(
+    id: number | string,
+    options: UpdateCredentialOptions,
+  ): Promise<Credential> {
+    const body: Raw = {};
+    if (options.hosts !== undefined) body.hosts = options.hosts;
+    if (options.appId !== undefined) body.app_id = options.appId;
+    if (options.secret !== undefined) body.secret = options.secret;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/credentials/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseCredential(res.data);
+  }
+
+  /** Delete a credential; every stand-in for it stops working. */
+  async deleteCredential(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/credentials/${encodeURIComponent(String(id))}`);
+  }
+
+  // --- End OAuth providers, grants and credentials ---
+
+  // --- Triggers, events and hooks ---
+
+  /**
+   * Create a trigger: it starts a run of a subagent on a schedule, when an
+   * event arrives, or once. Only the options given are sent; the server
+   * validates them against the `kind` (a 422 is a `NornsApiError`).
+   */
+  async createTrigger(options: CreateTriggerOptions): Promise<Trigger> {
+    const body: Raw = {
+      subagent_id: options.subagentId,
+      name: options.name,
+      message: options.message,
+    };
+    if (options.kind !== undefined) body.kind = options.kind;
+    if (options.cron !== undefined) body.cron = options.cron;
+    if (options.timezone !== undefined) body.timezone = options.timezone;
+    if (options.event !== undefined) body.event = options.event;
+    if (options.eventFilter !== undefined) body.event_filter = options.eventFilter;
+    if (options.conversationKey !== undefined) body.conversation_key = options.conversationKey;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.fireAt !== undefined) body.fire_at = options.fireAt;
+    if (options.postTo !== undefined) body.post_to = options.postTo;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/triggers", { body });
+    return parseTrigger(res.data);
+  }
+
+  /** The triggers this key can see; `subagentId` lists one subagent's. */
+  async listTriggers(options: ListTriggersOptions = {}): Promise<Trigger[]> {
+    const query: Record<string, string | number> = {};
+    if (options.subagentId !== undefined) query.subagent_id = options.subagentId;
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/triggers", { query });
+    return res.data.map(parseTrigger);
+  }
+
+  /** One trigger. */
+  async getTrigger(id: number | string): Promise<Trigger> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}`,
+    );
+    return parseTrigger(res.data);
+  }
+
+  /**
+   * Change a trigger. Only the options given are sent, so `enabled: false`
+   * disables it. `cron`, `event`, `conversationKey`, `fireAt` and `postTo`
+   * are sent whenever the key is present, even as `null`, which clears them;
+   * leaving one out keeps it. The server validates the whole trigger on every
+   * update, so the fields the `kind` needs must be set (a 422 is a
+   * `NornsApiError`). The subagent cannot change.
+   */
+  async updateTrigger(id: number | string, options: UpdateTriggerOptions): Promise<Trigger> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.kind !== undefined) body.kind = options.kind;
+    if ("cron" in options) body.cron = options.cron;
+    if (options.timezone !== undefined) body.timezone = options.timezone;
+    if ("event" in options) body.event = options.event;
+    if (options.eventFilter !== undefined) body.event_filter = options.eventFilter;
+    if (options.message !== undefined) body.message = options.message;
+    if ("conversationKey" in options) body.conversation_key = options.conversationKey;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if ("fireAt" in options) body.fire_at = options.fireAt;
+    if ("postTo" in options) body.post_to = options.postTo;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseTrigger(res.data);
+  }
+
+  /** Delete a trigger. */
+  async deleteTrigger(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/triggers/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Fire a trigger now, outside its schedule. Returns the server's whole
+   * answer (`{ status, runId }`, not under `data`). It does not use up the
+   * next scheduled firing. A busy agent is a 409 `NornsApiError`.
+   */
+  async fireTrigger(id: number | string): Promise<FireTriggerResult> {
+    const res = await this.#request<Raw>(
+      "POST",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}/fire`,
+    );
+    return { ...res, status: res.status as string, runId: res.run_id as number };
+  }
+
+  /**
+   * Deliver an event to the account's event triggers. Returns the server's
+   * whole answer (not under `data`): `fired` started a run, `skipped` matched
+   * but did not (a busy conversation, most often). An event nobody subscribed
+   * to is accepted with both lists empty. `event` is a lowercase name
+   * (`[a-z0-9][a-z0-9_.:-]{0,99}`); `payload` must be an object and is sent
+   * only when given. A malformed name or payload is a 422 `NornsApiError`.
+   */
+  async sendEvent(event: string, payload?: Record<string, unknown>): Promise<SendEventResult> {
+    const body: Raw = { event };
+    if (payload !== undefined) body.payload = payload;
+    const res = await this.#request<Raw>("POST", "/api/v2/events", { body });
+    return {
+      ...res,
+      status: res.status as string,
+      event: res.event as string,
+      fired: (res.fired as unknown[]) ?? [],
+      skipped: (res.skipped as unknown[]) ?? [],
+    };
+  }
+
+  /**
+   * Create an inbound hook: an outside service POSTs to its URL and the
+   * server starts a run. Only the options given are sent. The server
+   * generates the `token` (it comes back, with `path`); there is no way to
+   * choose one. `signingSecret` is write-only.
+   */
+  async createHook(options: CreateHookOptions): Promise<Hook> {
+    const body: Raw = { subagent_id: options.subagentId, name: options.name };
+    if (options.messagePath !== undefined) body.message_path = options.messagePath;
+    if (options.conversationKeyPath !== undefined)
+      body.conversation_key_path = options.conversationKeyPath;
+    if (options.signatureType !== undefined) body.signature_type = options.signatureType;
+    if (options.signingSecret !== undefined) body.signing_secret = options.signingSecret;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/hooks", { body });
+    return parseHook(res.data);
+  }
+
+  /** The hooks this key can see. The server takes no filters. */
+  async listHooks(): Promise<Hook[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/hooks");
+    return res.data.map(parseHook);
+  }
+
+  /** One hook, with its `token` and `path` (never the signing secret). */
+  async getHook(id: number | string): Promise<Hook> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/hooks/${encodeURIComponent(String(id))}`,
+    );
+    return parseHook(res.data);
+  }
+
+  /**
+   * Change a hook. Only the options given are sent, so `enabled: false`
+   * disables it. `messagePath` and `conversationKeyPath` are sent whenever
+   * the key is present, even as `null`, which clears them. The subagent and
+   * the token are fixed.
+   */
+  async updateHook(id: number | string, options: UpdateHookOptions): Promise<Hook> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if ("messagePath" in options) body.message_path = options.messagePath;
+    if ("conversationKeyPath" in options) body.conversation_key_path = options.conversationKeyPath;
+    if (options.signatureType !== undefined) body.signature_type = options.signatureType;
+    if (options.signingSecret !== undefined) body.signing_secret = options.signingSecret;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/hooks/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseHook(res.data);
+  }
+
+  /** Delete a hook; its URL stops working. */
+  async deleteHook(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/hooks/${encodeURIComponent(String(id))}`);
+  }
+
+  // --- End triggers, events and hooks ---
+
+  // --- Sessions, keys and workers ---
+
+  /**
+   * The sessions this key can see, newest-updated first (no paging). Only
+   * the options given are sent. `limit` defaults to 100 on the server and is
+   * capped at 500. `archived: true` lists only the archived sessions (the
+   * default lists only the others). `subagents: false` leaves out
+   * sub-subagent (child) conversations; the server includes them by default.
+   */
+  async listSessions(options: ListSessionsOptions = {}): Promise<Session[]> {
+    const query: Record<string, string | number> = {};
+    if (options.limit !== undefined) query.limit = options.limit;
+    if (options.archived !== undefined) query.archived = String(options.archived);
+    if (options.subagents !== undefined) query.subagents = String(options.subagents);
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/sessions", { query });
+    return res.data.map(parseSession);
+  }
+
+  /**
+   * One session, with its `messages` and `runs` (`{ id, status }` each). An
+   * archived session can still be read by id. A session that is unknown or
+   * out of this key's scope is a 404 `NornsApiError`.
+   */
+  async getSession(id: number | string): Promise<Session> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}`,
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Rename a session and return it (without its messages). The title is the
+   * only field, so it is sent whenever the key is present; the server trims
+   * it and cuts it to 200 characters. An empty or blank title, or `null`,
+   * clears it. Leaving `title` out sends an empty body, which also clears it.
+   */
+  async updateSession(id: number | string, options: UpdateSessionOptions): Promise<Session> {
+    const body: Raw = {};
+    if ("title" in options) body.title = options.title;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Archive a session; it is not deleted. Its messages, runs and events stay,
+   * it leaves the list and its live process stops. `restoreSession()` undoes
+   * it. While the session's latest run is active (pending, running or
+   * waiting) the server refuses with a 409 `NornsApiError`; `force: true`
+   * (sent as the query `force=true`) archives it anyway. `force` is sent
+   * only when given.
+   */
+  async deleteSession(id: number | string, options: DeleteSessionOptions = {}): Promise<void> {
+    const query: Record<string, string> = {};
+    if (options.force !== undefined) query.force = String(options.force);
+    await this.#request("DELETE", `/api/v2/sessions/${encodeURIComponent(String(id))}`, {
+      query,
+    });
+  }
+
+  /** Bring an archived session back and return it (`archivedAt` is null again). */
+  async restoreSession(id: number | string): Promise<Session> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}/restore`,
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Create an API key. Account-wide admin: only a key over every agent may
+   * call it, any other key (a creator key included) gets a 403
+   * `NornsApiError`.
+   *
+   * The `token` on the returned key is returned ONCE, here. The server keeps
+   * only its hash and `listKeys()` never shows it, so save it now. `name` is
+   * 1 to 100 characters and unique in the account; a duplicate name or other
+   * validation error is a 422 `NornsApiError`.
+   */
+  async createKey(options: CreateKeyOptions): Promise<CreatedApiKey> {
+    const body: Raw = { name: options.name, scope: serializeKeyScope(options.scope) };
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/keys", { body });
+    return { ...parseApiKey(res.data), token: res.data.token as string };
+  }
+
+  /**
+   * The account's keys (tokens are never included). Account-wide admin: a
+   * key that is not over every agent gets a 403 `NornsApiError`.
+   */
+  async listKeys(): Promise<ApiKey[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/keys");
+    return res.data.map(parseApiKey);
+  }
+
+  /**
+   * Revoke a key by name (keys are addressed by name, not id). Its next
+   * request is a 401, and a worker connected on a revoked worker key is
+   * disconnected. An unknown name is a 404 `NornsApiError`; a key that is
+   * not over every agent gets a 403.
+   */
+  async deleteKey(name: string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/keys/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * The workers currently connected to the account. Serverless workers are
+   * not listed (this is not a registry of declared or sleeping ones).
+   * Account-wide admin: a key that is not over every agent gets a 403
+   * `NornsApiError`.
+   */
+  async listWorkers(): Promise<ConnectedWorker[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/workers");
+    return res.data.map(parseWorker);
+  }
+
+  // --- End sessions, keys and workers ---
+
+  // --- Serverless workers and stand-ins ---
+
+  /**
+   * Declare a serverless worker and return it. Norns wakes it with a signed
+   * request to `wakeUrl` when work arrives. Only the options given are sent.
+   * Account-wide admin: only a key over every agent may call it, any other
+   * key gets a 403 `NornsApiError`.
+   *
+   * `workerId` is unique in the account and `wakeUrl` is the http(s) URL
+   * Norns calls. `capabilities` is a non-empty subset of `"llm"` and
+   * `"tools"` (server default `["tools"]`); `enabled` defaults to true;
+   * `agents` is `"all"` or a non-empty list of agent ids or slugs (server
+   * default: the account's default agent). A taken `workerId` or other
+   * validation error is a 422 `NornsApiError`.
+   *
+   * The returned `secret` is generated by the server (there is no way to
+   * choose one) and verifies the HMAC signature on wake requests. It appears
+   * ONLY in this create response: `getServerlessWorker()` and the rest never
+   * return it and it cannot be rotated, so store it now.
+   */
+  async createServerlessWorker(options: CreateServerlessWorkerOptions): Promise<ServerlessWorker> {
+    const body: Raw = { worker_id: options.workerId, wake_url: options.wakeUrl };
+    if (options.tools !== undefined) body.tools = options.tools.map(serializeServerlessTool);
+    if (options.capabilities !== undefined) body.capabilities = options.capabilities;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.agents !== undefined) body.agents = options.agents;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/serverless_workers", {
+      body,
+    });
+    return parseServerlessWorker(res.data);
+  }
+
+  /**
+   * The account's serverless workers, each with its live `awake` and
+   * `lastWokenAt`. Never includes the `secret`. `listWorkers()` leaves
+   * serverless workers out, so they are listed only here. Needs a key over
+   * every agent, else a 403 `NornsApiError`.
+   */
+  async listServerlessWorkers(): Promise<ServerlessWorker[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/serverless_workers");
+    return res.data.map(parseServerlessWorker);
+  }
+
+  /**
+   * One serverless worker, without its `secret`. `id` is the numeric `id`
+   * field, not `workerId`; an unknown one is a 404 `NornsApiError`. Needs a
+   * key over every agent, else a 403.
+   */
+  async getServerlessWorker(id: number | string): Promise<ServerlessWorker> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/serverless_workers/${encodeURIComponent(String(id))}`,
+    );
+    return parseServerlessWorker(res.data);
+  }
+
+  /**
+   * Change a serverless worker and return it, without its `secret`. Only the
+   * options given are sent (PATCH); they mean what they do in
+   * `createServerlessWorker()`. The secret cannot be changed. `enabled: false`
+   * withdraws the worker from the registry. `id` is the numeric `id`, not
+   * `workerId`. An unknown id is a 404 and a validation error a 422
+   * `NornsApiError`. Needs a key over every agent, else a 403.
+   */
+  async updateServerlessWorker(
+    id: number | string,
+    options: UpdateServerlessWorkerOptions,
+  ): Promise<ServerlessWorker> {
+    const body: Raw = {};
+    if (options.workerId !== undefined) body.worker_id = options.workerId;
+    if (options.wakeUrl !== undefined) body.wake_url = options.wakeUrl;
+    if (options.tools !== undefined) body.tools = options.tools.map(serializeServerlessTool);
+    if (options.capabilities !== undefined) body.capabilities = options.capabilities;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.agents !== undefined) body.agents = options.agents;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/serverless_workers/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseServerlessWorker(res.data);
+  }
+
+  /**
+   * Delete a serverless worker (204). `id` is the numeric `id`; an unknown
+   * one is a 404 `NornsApiError`. Needs a key over every agent, else a 403.
+   */
+  async deleteServerlessWorker(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/serverless_workers/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Ask Norns to wake a serverless worker now. The server sends the signed
+   * wake asynchronously and answers 202, so `status: "waking"` only means
+   * the wake was queued, not that the worker has connected; it should appear
+   * in `listWorkers()` shortly after. An unknown id is a 404 `NornsApiError`.
+   * Needs a key over every agent, else a 403.
+   */
+  async wakeServerlessWorker(id: number | string): Promise<WakeServerlessWorkerResult> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/serverless_workers/${encodeURIComponent(String(id))}/wake`,
+    );
+    return { workerId: res.data.worker_id as string, status: res.data.status as string };
+  }
+
+  /**
+   * Stand-ins for work an Agent does outside any run: an owner's Send on a
+   * card, a mail watch. Each name in `credentials` must be named by one of
+   * the Agent's live subagents; `person` (default: the first `person:` owner
+   * of such a subagent) must own it, otherwise a 422 `NornsApiError`. `agent`
+   * is an id or slug. A stand-in lasts about five minutes (`expiresIn`), so
+   * ask again for each piece of work. Secrets are never echoed back: a
+   * stand-in is a token to send through the gateway, not the credential.
+   */
+  async standIns(
+    agent: number | string,
+    credentials: string[],
+    options: StandInsOptions = {},
+  ): Promise<StandIns> {
+    const body: Raw = { agent, credentials: [...credentials] };
+    if (options.person) body.person = options.person;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/credentials/stand-ins", {
+      body,
+    });
+    return {
+      person: res.data.person as string,
+      standIns: res.data.stand_ins as Record<string, string>,
+      agentId: res.data.agent_id as number,
+      expiresIn: res.data.expires_in as number,
+    };
+  }
+
+  // --- End serverless workers and stand-ins ---
 }
 
 // --- Helpers ---
@@ -1629,4 +2354,270 @@ function parseAgentDefinitionVersion(v: Raw): AgentDefinitionVersion {
   };
   if (v.definition !== undefined) version.definition = (v.definition as Raw) ?? {};
   return version;
+}
+
+// --- Parsers: connectors and connections ---
+
+function parseConnector(c: Raw): Connector {
+  return {
+    name: c.name as string,
+    title: (c.title as string) ?? (c.name as string),
+    summary: (c.summary as string) ?? "",
+    needs: (c.needs as string) ?? "",
+    secrets: (c.secrets as unknown[]) ?? [],
+    config: (c.config as unknown[]) ?? [],
+    served: (c.served as boolean) ?? false,
+    hosted: (c.hosted as boolean) ?? false,
+    firstParty: (c.first_party as boolean) ?? false,
+  };
+}
+
+function parseConnection(c: Raw): Connection {
+  return {
+    id: c.id as number,
+    name: c.name as string,
+    connector: c.connector as string,
+    agentId: (c.agent_id as number | null) ?? null,
+    config: (c.config as Raw) ?? {},
+    secretsSet: (c.secrets_set as string[]) ?? [],
+    enabled: c.enabled as boolean,
+    hosted: (c.hosted as boolean) ?? false,
+    status: (c.status as string | null) ?? null,
+    statusDetail: (c.status_detail as string | null) ?? null,
+    statusAt: (c.status_at as string | null) ?? null,
+    identity: c.identity ?? null,
+    gateway: (c.gateway as string | null) ?? null,
+    insertedAt: c.inserted_at as string,
+    updatedAt: c.updated_at as string,
+  };
+}
+
+function parseConnectionBinding(b: Raw): ConnectionBinding {
+  return {
+    agent: b.agent as string,
+    agentId: b.agent_id as number,
+    channel: (b.channel as string | null) ?? null,
+    subagent: (b.subagent as string | null) ?? null,
+    match: (b.match as Raw | null) ?? null,
+    routeId: (b.route_id as number | null) ?? null,
+  };
+}
+
+function parseConnectionMessage(m: Raw): ConnectionMessage {
+  return {
+    id: m.id as number,
+    direction: m.direction as string,
+    status: m.status as string,
+    text: (m.text as string | null) ?? null,
+    detail: m.detail ?? null,
+    address: m.address ?? null,
+    channel: (m.channel as string | null) ?? null,
+    conversationKey: (m.conversation_key as string | null) ?? null,
+    agentId: (m.agent_id as number | null) ?? null,
+    subagentId: (m.subagent_id as number | null) ?? null,
+    runId: (m.run_id as number | null) ?? null,
+    insertedAt: m.inserted_at as string,
+  };
+}
+
+function parseConnectionRoute(r: Raw): ConnectionRoute {
+  return {
+    id: r.id as number,
+    agent: r.agent as string,
+    agentId: r.agent_id as number,
+    subagent: r.subagent as string,
+    match: (r.match as Raw | null) ?? null,
+    conversation: (r.conversation as string | null) ?? null,
+    insertedAt: r.inserted_at as string,
+  };
+}
+
+/** Keep only the keys a route match understands. */
+function cleanRouteMatch(match: RouteMatch): Raw {
+  const out: Raw = {};
+  if (match.dm !== undefined) out.dm = match.dm;
+  if (match.mention !== undefined) out.mention = match.mention;
+  if (match.chats !== undefined) out.chats = match.chats;
+  if (match.senders !== undefined) out.senders = match.senders;
+  return out;
+}
+
+function parseOAuthProvider(p: Raw): OAuthProvider {
+  return {
+    id: p.id as number,
+    name: p.name as string,
+    preset: (p.preset as string | null) ?? null,
+    agentId: (p.agent_id as number | null) ?? null,
+    authorizeUrl: p.authorize_url as string,
+    tokenUrl: p.token_url as string,
+    userinfoUrl: (p.userinfo_url as string | null) ?? null,
+    clientId: p.client_id as string,
+    clientSecretSet: (p.client_secret_set as boolean) ?? false,
+    scopes: (p.scopes as string[]) ?? [],
+    authParams: (p.auth_params as Record<string, string>) ?? {},
+    redirectUri: (p.redirect_uri as string | null) ?? null,
+    insertedAt: p.inserted_at as string,
+    updatedAt: p.updated_at as string,
+  };
+}
+
+function parseOAuthGrant(g: Raw): OAuthGrant {
+  return {
+    id: g.id as number,
+    provider: g.provider as string,
+    agent: g.agent as string,
+    agentId: g.agent_id as number,
+    personId: (g.person_id as string | null) ?? null,
+    personName: (g.person_name as string | null) ?? null,
+    identity: g.identity ?? null,
+    scopes: (g.scopes as string[]) ?? [],
+    status: g.status as string,
+    statusDetail: (g.status_detail as string | null) ?? null,
+    expiresAt: (g.expires_at as string | null) ?? null,
+    lastUsedAt: (g.last_used_at as string | null) ?? null,
+    insertedAt: g.inserted_at as string,
+    updatedAt: g.updated_at as string,
+  };
+}
+
+function parseCredential(c: Raw): Credential {
+  return {
+    id: c.id as number,
+    name: c.name as string,
+    kind: c.kind as string,
+    agentId: (c.agent_id as number | null) ?? null,
+    hosts: (c.hosts as string[]) ?? [],
+    oauthProvider: (c.oauth_provider as string | null) ?? null,
+    secretSet: (c.secret_set as boolean) ?? false,
+    lastUsedAt: (c.last_used_at as string | null) ?? null,
+    insertedAt: c.inserted_at as string,
+    updatedAt: c.updated_at as string,
+  };
+}
+
+// --- Parsers: triggers and hooks ---
+
+function parseTrigger(t: Raw): Trigger {
+  return {
+    id: t.id as number,
+    subagentId: t.subagent_id as number,
+    name: t.name as string,
+    kind: t.kind as string,
+    cron: (t.cron as string | null) ?? null,
+    timezone: (t.timezone as string | null) ?? null,
+    event: (t.event as string | null) ?? null,
+    eventFilter: (t.event_filter as Raw | null) ?? null,
+    message: t.message as string,
+    conversationKey: (t.conversation_key as string | null) ?? null,
+    enabled: t.enabled as boolean,
+    lastFiredAt: (t.last_fired_at as string | null) ?? null,
+    fireAt: (t.fire_at as string | null) ?? null,
+    selfScheduled: (t.self_scheduled as boolean) ?? false,
+    postTo: (t.post_to as Trigger["postTo"]) ?? null,
+    createdByRunId: (t.created_by_run_id as number | null) ?? null,
+    insertedAt: t.inserted_at as string,
+    updatedAt: t.updated_at as string,
+  };
+}
+
+function parseHook(h: Raw): Hook {
+  return {
+    id: h.id as number,
+    subagentId: h.subagent_id as number,
+    name: h.name as string,
+    token: h.token as string,
+    path: h.path as string,
+    messagePath: (h.message_path as string | null) ?? null,
+    conversationKeyPath: (h.conversation_key_path as string | null) ?? null,
+    signatureType: (h.signature_type as string) ?? "none",
+    enabled: h.enabled as boolean,
+    insertedAt: h.inserted_at as string,
+    updatedAt: h.updated_at as string,
+  };
+}
+
+// --- Parsers: sessions, keys and workers ---
+
+function parseSession(s: Raw): Session {
+  return {
+    id: s.id as number,
+    key: s.key as string,
+    subagentId: s.subagent_id as number,
+    subagentName: (s.subagent_name as string | null) ?? null,
+    gardId: (s.gard_id as number | null) ?? null,
+    messageCount: (s.message_count as number) ?? 0,
+    summary: (s.summary as string | null) ?? null,
+    title: (s.title as string | null) ?? null,
+    status: s.status as string,
+    run: s.run ? parseRun(s.run as Raw) : null,
+    firstMessage: s.first_message ?? null,
+    archivedAt: (s.archived_at as string | null) ?? null,
+    insertedAt: s.inserted_at as string,
+    updatedAt: s.updated_at as string,
+    ...(s.messages !== undefined ? { messages: s.messages as Raw[] } : {}),
+    ...(s.runs !== undefined ? { runs: s.runs as SessionRun[] } : {}),
+  };
+}
+
+function serializeKeyScope(scope: ApiKeyScope): Raw {
+  if (scope.kind === "worker") {
+    return { kind: "worker", gard_id: scope.gardId, capabilities: scope.capabilities };
+  }
+  const out: Raw = { kind: "api", agents: scope.agents };
+  if (scope.actsForPeople !== undefined) out.acts_for_people = scope.actsForPeople;
+  return out;
+}
+
+function parseApiKey(k: Raw): ApiKey {
+  return {
+    name: k.name as string,
+    scope: k.scope as Raw,
+    insertedAt: k.inserted_at as string,
+  };
+}
+
+function parseWorker(w: Raw): ConnectedWorker {
+  return {
+    workerId: w.worker_id as string,
+    capabilities: (w.capabilities as string[]) ?? [],
+    tools: (w.tools as string[]) ?? [],
+    toolCount: (w.tool_count as number) ?? 0,
+    packs: (w.packs as Raw[]) ?? [],
+    gard: w.gard ?? null,
+    agents: w.agents ?? null,
+    shared: (w.shared as boolean) ?? false,
+    draining: (w.draining as boolean) ?? false,
+    serverless: (w.serverless as boolean) ?? false,
+    connectedAt: (w.connected_at as string | null) ?? null,
+  };
+}
+
+// --- Parsers: serverless workers ---
+
+function serializeServerlessTool(t: ServerlessWorkerTool): Raw {
+  const out: Raw = { name: t.name, description: t.description, input_schema: t.inputSchema };
+  if (t.pack !== undefined) out.pack = t.pack;
+  return out;
+}
+
+function parseServerlessWorker(w: Raw): ServerlessWorker {
+  return {
+    id: w.id as number,
+    workerId: w.worker_id as string,
+    wakeUrl: w.wake_url as string,
+    tools: ((w.tools as Raw[]) ?? []).map((t) => ({
+      name: t.name as string,
+      description: t.description as string,
+      inputSchema: t.input_schema as Record<string, unknown>,
+      ...(t.pack !== undefined && t.pack !== null ? { pack: t.pack as string } : {}),
+    })),
+    capabilities: (w.capabilities as string[]) ?? [],
+    enabled: (w.enabled as boolean) ?? true,
+    agents: w.agents as "all" | (number | string)[],
+    awake: (w.awake as boolean) ?? false,
+    lastWokenAt: (w.last_woken_at as string | null) ?? null,
+    insertedAt: w.inserted_at as string,
+    updatedAt: w.updated_at as string,
+    ...(w.secret !== undefined ? { secret: w.secret as string } : {}),
+  };
 }

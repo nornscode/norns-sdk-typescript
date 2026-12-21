@@ -889,6 +889,1045 @@ describe("NornsClient agent records", () => {
   });
 });
 
+describe("connectors and connections", () => {
+  const conn = {
+    id: 4,
+    name: "support",
+    connector: "slack",
+    agent_id: null,
+    config: {},
+    secrets_set: ["bot_token"],
+    enabled: true,
+    hosted: false,
+    status: "connected",
+    status_detail: null,
+    status_at: null,
+    identity: null,
+    gateway: null,
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+
+  it("lists connectors", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connectors", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              name: "slack",
+              title: "Slack",
+              summary: "s",
+              needs: "n",
+              secrets: [],
+              config: [],
+              served: true,
+              hosted: false,
+              first_party: true,
+            },
+          ],
+        },
+      },
+    ]);
+    const list = await client.listConnectors();
+    expect(list[0]).toMatchObject({ name: "slack", served: true, firstParty: true });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connectors" });
+  });
+
+  it("creates a connection sending only given fields", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/connections", [{ status: 201, body: { data: conn } }]);
+    const c = await client.createConnection({
+      name: "support",
+      connector: "slack",
+      secrets: { bot_token: "x" },
+      enabled: false,
+      agent: "pls",
+    });
+    expect(c).toMatchObject({ id: 4, secretsSet: ["bot_token"], agentId: null });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/connections",
+      body: {
+        name: "support",
+        connector: "slack",
+        secrets: { bot_token: "x" },
+        enabled: false,
+        agent: "pls",
+      },
+    });
+    api.scripted.set("POST /api/v2/connections", [{ status: 201, body: { data: conn } }]);
+    await client.createConnection({ name: "a", connector: "slack" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "a", connector: "slack" });
+  });
+
+  it("lists and gets connections", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connections", [{ status: 200, body: { data: [conn] } }]);
+    expect(await client.listConnections()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connections" });
+
+    api.scripted.set("GET /api/v2/connections/4", [
+      {
+        status: 200,
+        body: {
+          data: {
+            ...conn,
+            bindings: [
+              {
+                agent: "pls",
+                agent_id: 1,
+                channel: "c",
+                subagent: "mgr",
+                match: { dm: true },
+                route_id: 9,
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    const d = await client.getConnection(4);
+    expect(d.bindings[0]).toMatchObject({ agent: "pls", routeId: 9, match: { dm: true } });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/connections/4" });
+  });
+
+  it("sends agent on update only when the key is present", async () => {
+    const { client, api } = makeClient();
+    for (const key of ["PATCH /api/v2/connections/4"]) {
+      api.scripted.set(key, [
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+        { status: 200, body: { data: conn } },
+      ]);
+    }
+    await client.updateConnection(4, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({ method: "PATCH", path: "/api/v2/connections/4" });
+    expect(api.requests.at(-1)?.body).toEqual({ enabled: false });
+
+    await client.updateConnection(4, { agent: null });
+    expect(api.requests.at(-1)?.body).toEqual({ agent: null });
+
+    await client.updateConnection(4, { agent: "" });
+    expect(api.requests.at(-1)?.body).toEqual({ agent: "" });
+
+    await client.updateConnection(4, { name: "n", agent: "pls" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "n", agent: "pls" });
+  });
+
+  it("deletes a connection", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/connections/a%2Fb", [{ status: 204, body: undefined }]);
+    await client.deleteConnection("a/b");
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/connections/a%2Fb",
+    });
+  });
+
+  it("lists messages with limit as a query param", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/connections/4/messages", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: 1,
+              direction: "in",
+              status: "ok",
+              text: "hi",
+              conversation_key: "k",
+              run_id: 7,
+              inserted_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      },
+      { status: 200, body: { data: [] } },
+    ]);
+    const msgs = await client.listConnectionMessages(4, { limit: 5 });
+    expect(msgs[0]).toMatchObject({ id: 1, text: "hi", conversationKey: "k", runId: 7 });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/connections/4/messages",
+      query: "?limit=5",
+    });
+    await client.listConnectionMessages(4);
+    expect(api.requests.at(-1)?.query).toBe("");
+  });
+
+  it("creates and deletes routes", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/connections/4/routes", [
+      {
+        status: 201,
+        body: {
+          data: {
+            id: 9,
+            agent: "pls",
+            agent_id: 1,
+            subagent: "mgr",
+            match: { dm: true },
+            conversation: "chat",
+            inserted_at: "2026-12-01T00:00:00Z",
+          },
+        },
+      },
+      { status: 422, body: { error: { subagent: ["is not a live subagent of the Agent"] } } },
+    ]);
+    const route = await client.createConnectionRoute(4, {
+      subagent: "mgr",
+      agent: "pls",
+      match: { dm: true, mention: false, chats: ["c1"], senders: ["u1"] },
+      conversation: "chat",
+    });
+    expect(route).toMatchObject({ id: 9, agentId: 1, conversation: "chat" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/connections/4/routes",
+      body: {
+        subagent: "mgr",
+        agent: "pls",
+        match: { dm: true, mention: false, chats: ["c1"], senders: ["u1"] },
+        conversation: "chat",
+      },
+    });
+    await expect(client.createConnectionRoute(4, { subagent: "nope" })).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(api.requests.at(-1)?.body).toEqual({ subagent: "nope" });
+
+    api.scripted.set("DELETE /api/v2/connections/4/routes/9", [{ status: 204, body: undefined }]);
+    await client.deleteConnectionRoute(4, 9);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/connections/4/routes/9",
+    });
+  });
+});
+
+describe("OAuth providers, grants and credentials", () => {
+  const provider = {
+    id: 3,
+    name: "github",
+    preset: "github",
+    agent_id: null,
+    authorize_url: "https://a",
+    token_url: "https://t",
+    userinfo_url: null,
+    client_id: "cid",
+    client_secret_set: true,
+    scopes: ["repo"],
+    auth_params: { x: "y" },
+    redirect_uri: "https://r",
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+  const credential = {
+    id: 5,
+    name: "gh",
+    kind: "secret",
+    agent_id: 1,
+    hosts: ["api.github.com"],
+    oauth_provider: null,
+    secret_set: true,
+    last_used_at: null,
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+
+  it("creates an OAuth provider with every option", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/oauth/providers", [{ status: 201, body: { data: provider } }]);
+    const p = await client.createOAuthProvider({
+      name: "github",
+      preset: "github",
+      authorizeUrl: "https://a",
+      tokenUrl: "https://t",
+      userinfoUrl: "https://u",
+      clientId: "cid",
+      clientSecret: "s3",
+      scopes: ["repo"],
+      authParams: { x: "y" },
+      agent: "pls",
+    });
+    expect(p).toMatchObject({
+      id: 3,
+      clientSecretSet: true,
+      authParams: { x: "y" },
+      redirectUri: "https://r",
+      userinfoUrl: null,
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/oauth/providers",
+      body: {
+        name: "github",
+        preset: "github",
+        authorize_url: "https://a",
+        token_url: "https://t",
+        userinfo_url: "https://u",
+        client_id: "cid",
+        client_secret: "s3",
+        scopes: ["repo"],
+        auth_params: { x: "y" },
+        agent: "pls",
+      },
+    });
+  });
+
+  it("sends only the OAuth provider options given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/oauth/providers", [{ status: 201, body: { data: provider } }]);
+    await client.createOAuthProvider({ preset: "github", clientId: "cid" });
+    expect(api.requests.at(-1)?.body).toEqual({ preset: "github", client_id: "cid" });
+  });
+
+  it("lists, gets and deletes OAuth providers", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/oauth/providers", [{ status: 200, body: { data: [provider] } }]);
+    api.scripted.set("GET /api/v2/oauth/providers/3", [{ status: 200, body: { data: provider } }]);
+    api.scripted.set("DELETE /api/v2/oauth/providers/3", [{ status: 204, body: undefined }]);
+    expect(await client.listOAuthProviders()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/oauth/providers" });
+    expect(await client.getOAuthProvider("3")).toMatchObject({ name: "github" });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/oauth/providers/3");
+    await client.deleteOAuthProvider(3);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/oauth/providers/3",
+    });
+  });
+
+  it("updates an OAuth provider, keeping userinfoUrl null distinct from omitted", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/oauth/providers/3", [
+      { status: 200, body: { data: provider } },
+      { status: 200, body: { data: provider } },
+      { status: 200, body: { data: provider } },
+    ]);
+    await client.updateOAuthProvider(3, { clientId: "new", clientSecret: "s4", scopes: [] });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/oauth/providers/3",
+      body: { client_id: "new", client_secret: "s4", scopes: [] },
+    });
+    expect(api.requests.at(-1)?.body).not.toHaveProperty("userinfo_url");
+    await client.updateOAuthProvider(3, { userinfoUrl: null });
+    expect(api.requests.at(-1)?.body).toEqual({ userinfo_url: null });
+    await client.updateOAuthProvider(3, { userinfoUrl: "https://u", name: "n", authParams: {} });
+    expect(api.requests.at(-1)?.body).toEqual({
+      userinfo_url: "https://u",
+      name: "n",
+      auth_params: {},
+    });
+  });
+
+  it("lists and revokes OAuth grants", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/oauth/grants", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: 8,
+              provider: "github",
+              agent: "pls",
+              agent_id: 1,
+              person_id: "p1",
+              person_name: "Pat",
+              identity: { login: "pat" },
+              scopes: ["repo"],
+              status: "active",
+              status_detail: null,
+              expires_at: null,
+              last_used_at: null,
+              inserted_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      },
+    ]);
+    api.scripted.set("DELETE /api/v2/oauth/grants/8", [{ status: 204, body: undefined }]);
+    const grants = await client.listOAuthGrants();
+    expect(grants[0]).toMatchObject({
+      id: 8,
+      provider: "github",
+      agentId: 1,
+      personName: "Pat",
+      status: "active",
+    });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/oauth/grants" });
+    await client.deleteOAuthGrant(8);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/oauth/grants/8",
+    });
+  });
+
+  it("creates a credential, sending only what is given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/credentials", [
+      { status: 201, body: { data: credential } },
+      { status: 201, body: { data: credential } },
+    ]);
+    const c = await client.createCredential({
+      name: "gh",
+      hosts: ["api.github.com"],
+      oauthProvider: "github",
+      kind: "github_app",
+      appId: "42",
+      secret: "pem",
+      agent: 1,
+    });
+    expect(c).toMatchObject({ id: 5, secretSet: true, hosts: ["api.github.com"], agentId: 1 });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/credentials",
+      body: {
+        name: "gh",
+        hosts: ["api.github.com"],
+        oauth_provider: "github",
+        kind: "github_app",
+        app_id: "42",
+        secret: "pem",
+        agent: 1,
+      },
+    });
+    await client.createCredential({ name: "gh", secret: "x" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "gh", secret: "x" });
+  });
+
+  it("lists, gets, updates and deletes credentials", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/credentials", [{ status: 200, body: { data: [credential] } }]);
+    api.scripted.set("GET /api/v2/credentials/5", [{ status: 200, body: { data: credential } }]);
+    api.scripted.set("PATCH /api/v2/credentials/5", [
+      { status: 200, body: { data: credential } },
+      { status: 200, body: { data: credential } },
+    ]);
+    api.scripted.set("DELETE /api/v2/credentials/5", [{ status: 204, body: undefined }]);
+    expect(await client.listCredentials()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/credentials" });
+    expect(await client.getCredential(5)).toMatchObject({ name: "gh", kind: "secret" });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/credentials/5");
+    await client.updateCredential(5, { secret: "rot" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/credentials/5",
+      body: { secret: "rot" },
+    });
+    await client.updateCredential(5, { hosts: ["a.com"], appId: "7" });
+    expect(api.requests.at(-1)?.body).toEqual({ hosts: ["a.com"], app_id: "7" });
+    await client.deleteCredential(5);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/credentials/5",
+    });
+  });
+});
+
+describe("triggers, events and hooks", () => {
+  const trigger = {
+    id: 4,
+    subagent_id: 3,
+    name: "digest",
+    kind: "schedule",
+    cron: "@daily",
+    timezone: "Etc/UTC",
+    event: null,
+    event_filter: null,
+    message: "Summarise",
+    conversation_key: null,
+    enabled: true,
+    last_fired_at: null,
+    fire_at: null,
+    self_scheduled: false,
+    post_to: { connection: 2, chat: "general" },
+    created_by_run_id: null,
+    inserted_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+  };
+  const hook = {
+    id: 6,
+    subagent_id: 3,
+    name: "github",
+    token: "tok123",
+    path: "/api/v2/hooks/tok123",
+    message_path: "$.text",
+    conversation_key_path: null,
+    signature_type: "github",
+    enabled: true,
+    inserted_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+  };
+
+  it("creates a trigger, sending only what is given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/triggers", [
+      { status: 201, body: { data: trigger } },
+      { status: 201, body: { data: trigger } },
+    ]);
+    const t = await client.createTrigger({
+      subagentId: 3,
+      name: "digest",
+      message: "Summarise",
+      kind: "schedule",
+      cron: "@daily",
+      timezone: "Europe/Paris",
+      event: "e",
+      eventFilter: { env: "prod" },
+      conversationKey: "k",
+      enabled: false,
+      fireAt: "2026-12-01T00:00:00Z",
+      postTo: { connection: 2, chat: "general" },
+    });
+    expect(t).toMatchObject({
+      id: 4,
+      subagentId: 3,
+      conversationKey: null,
+      postTo: { connection: 2, chat: "general" },
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/triggers",
+      body: {
+        subagent_id: 3,
+        name: "digest",
+        message: "Summarise",
+        kind: "schedule",
+        cron: "@daily",
+        timezone: "Europe/Paris",
+        event: "e",
+        event_filter: { env: "prod" },
+        conversation_key: "k",
+        enabled: false,
+        fire_at: "2026-12-01T00:00:00Z",
+        post_to: { connection: 2, chat: "general" },
+      },
+    });
+    await client.createTrigger({ subagentId: "3", name: "n", message: "m" });
+    expect(api.requests.at(-1)?.body).toEqual({ subagent_id: "3", name: "n", message: "m" });
+  });
+
+  it("lists, gets and deletes triggers", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/triggers", [
+      { status: 200, body: { data: [trigger] } },
+      { status: 200, body: { data: [trigger] } },
+    ]);
+    api.scripted.set("GET /api/v2/triggers/4", [{ status: 200, body: { data: trigger } }]);
+    api.scripted.set("DELETE /api/v2/triggers/4", [{ status: 204, body: undefined }]);
+    expect(await client.listTriggers()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/triggers",
+      query: "",
+    });
+    await client.listTriggers({ subagentId: 3 });
+    expect(api.requests.at(-1)?.query).toBe("?subagent_id=3");
+    expect(await client.getTrigger(4)).toMatchObject({ name: "digest", cron: "@daily" });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/triggers/4");
+    await client.deleteTrigger("4");
+    expect(api.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v2/triggers/4" });
+  });
+
+  it("updates a trigger: omitted keys are not sent, null is", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/triggers/4", [
+      { status: 200, body: { data: trigger } },
+      { status: 200, body: { data: trigger } },
+    ]);
+    await client.updateTrigger(4, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/triggers/4",
+      body: { enabled: false },
+    });
+    expect(api.requests.at(-1)?.body).toEqual({ enabled: false });
+    await client.updateTrigger(4, {
+      cron: null,
+      event: null,
+      conversationKey: null,
+      fireAt: null,
+      postTo: null,
+      name: "x",
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      name: "x",
+      cron: null,
+      event: null,
+      conversation_key: null,
+      fire_at: null,
+      post_to: null,
+    });
+  });
+
+  it("fires a trigger and returns the unwrapped body; a busy agent is a 409", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/triggers/4/fire", [
+      { status: 202, body: { status: "accepted", run_id: 42 } },
+      { status: 409, body: { error: "agent is busy" } },
+    ]);
+    expect(await client.fireTrigger(4)).toMatchObject({ status: "accepted", runId: 42 });
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/triggers/4/fire" });
+    const err = await client.fireTrigger(4).catch((e) => e);
+    expect(err).toBeInstanceOf(NornsApiError);
+    expect(err.status).toBe(409);
+  });
+
+  it("sends an event and returns the unwrapped body", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/events", [
+      {
+        status: 202,
+        body: {
+          status: "accepted",
+          event: "deploy.done",
+          fired: [{ id: 4, run_id: 9 }],
+          skipped: [],
+        },
+      },
+      { status: 202, body: { status: "accepted", event: "x", fired: [], skipped: [] } },
+    ]);
+    const r = await client.sendEvent("deploy.done", { env: "prod" });
+    expect(r).toMatchObject({ status: "accepted", event: "deploy.done", skipped: [] });
+    expect(r.fired).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/events",
+      body: { event: "deploy.done", payload: { env: "prod" } },
+    });
+    await client.sendEvent("x");
+    expect(api.requests.at(-1)?.body).toEqual({ event: "x" });
+  });
+
+  it("creates a hook, sending only what is given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/hooks", [
+      { status: 201, body: { data: hook } },
+      { status: 201, body: { data: hook } },
+    ]);
+    const h = await client.createHook({
+      subagentId: 3,
+      name: "github",
+      messagePath: "$.text",
+      conversationKeyPath: "$.id",
+      signatureType: "github",
+      signingSecret: "s",
+      enabled: true,
+    });
+    expect(h).toMatchObject({ id: 6, token: "tok123", path: "/api/v2/hooks/tok123" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/hooks",
+      body: {
+        subagent_id: 3,
+        name: "github",
+        message_path: "$.text",
+        conversation_key_path: "$.id",
+        signature_type: "github",
+        signing_secret: "s",
+        enabled: true,
+      },
+    });
+    await client.createHook({ subagentId: 3, name: "n" });
+    expect(api.requests.at(-1)?.body).toEqual({ subagent_id: 3, name: "n" });
+  });
+
+  it("lists, gets and deletes hooks", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/hooks", [{ status: 200, body: { data: [hook] } }]);
+    api.scripted.set("GET /api/v2/hooks/6", [{ status: 200, body: { data: hook } }]);
+    api.scripted.set("DELETE /api/v2/hooks/6", [{ status: 204, body: undefined }]);
+    expect(await client.listHooks()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/hooks" });
+    expect(await client.getHook(6)).toMatchObject({
+      signatureType: "github",
+      messagePath: "$.text",
+    });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/hooks/6");
+    await client.deleteHook(6);
+    expect(api.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v2/hooks/6" });
+  });
+
+  it("updates a hook: omitted keys are not sent, null is", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/hooks/6", [
+      { status: 200, body: { data: hook } },
+      { status: 200, body: { data: hook } },
+    ]);
+    await client.updateHook(6, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({ method: "PATCH", path: "/api/v2/hooks/6" });
+    expect(api.requests.at(-1)?.body).toEqual({ enabled: false });
+    await client.updateHook(6, {
+      messagePath: null,
+      conversationKeyPath: null,
+      signingSecret: "r",
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      message_path: null,
+      conversation_key_path: null,
+      signing_secret: "r",
+    });
+  });
+});
+
+describe("sessions, keys and workers", () => {
+  const session = {
+    id: 12,
+    key: "k1",
+    subagent_id: 3,
+    subagent_name: "bot",
+    gard_id: null,
+    message_count: 2,
+    summary: null,
+    title: "Billing",
+    status: "stopped",
+    run: null,
+    first_message: "hi",
+    archived_at: null,
+    inserted_at: "2026-10-15T00:00:00Z",
+    updated_at: "2026-10-15T00:00:00Z",
+  };
+
+  it("lists sessions, sending only the filters given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/sessions", [
+      { status: 200, body: { data: [session] } },
+      { status: 200, body: { data: [] } },
+    ]);
+    const [s] = await client.listSessions();
+    expect(s).toMatchObject({ id: 12, subagentName: "bot", title: "Billing", archivedAt: null });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/sessions" });
+    expect(api.requests.at(-1)?.query).toBe("");
+    await client.listSessions({ limit: 5, archived: false, subagents: false });
+    expect(api.requests.at(-1)?.query).toBe("?limit=5&archived=false&subagents=false");
+  });
+
+  it("gets a session with messages and runs", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/sessions/12", [
+      {
+        status: 200,
+        body: {
+          data: {
+            ...session,
+            messages: [{ role: "user", content: "hi" }],
+            runs: [{ id: 1, status: "completed" }],
+          },
+        },
+      },
+    ]);
+    const s = await client.getSession(12);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/sessions/12" });
+    expect(s.messages).toEqual([{ role: "user", content: "hi" }]);
+    expect(s.runs).toEqual([{ id: 1, status: "completed" }]);
+  });
+
+  it("updates a session title, sending null to clear it", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/sessions/a%2Fb", [
+      { status: 200, body: { data: session } },
+      { status: 200, body: { data: { ...session, title: null } } },
+    ]);
+    await client.updateSession("a/b", { title: "Billing" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/sessions/a%2Fb",
+      body: { title: "Billing" },
+    });
+    const s = await client.updateSession("a/b", { title: null });
+    expect(api.requests.at(-1)?.body).toEqual({ title: null });
+    expect(s.title).toBeNull();
+  });
+
+  it("archives a session, with force only when given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/sessions/12", [
+      { status: 204, body: undefined },
+      { status: 409, body: { error: "session has an active run" } },
+      { status: 204, body: undefined },
+    ]);
+    await client.deleteSession(12);
+    expect(api.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v2/sessions/12" });
+    expect(api.requests.at(-1)?.query).toBe("");
+    await expect(client.deleteSession(12)).rejects.toMatchObject({ status: 409 });
+    await client.deleteSession(12, { force: true });
+    expect(api.requests.at(-1)?.query).toBe("?force=true");
+  });
+
+  it("restores a session", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/sessions/12/restore", [
+      { status: 200, body: { data: session } },
+    ]);
+    const s = await client.restoreSession(12);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/sessions/12/restore",
+    });
+    expect(s.archivedAt).toBeNull();
+  });
+
+  it("creates a key with its one-time token", async () => {
+    const { client, api } = makeClient();
+    const data = {
+      name: "ci",
+      scope: { kind: "api", agents: "all" },
+      inserted_at: "t",
+      token: "nrn_x",
+    };
+    api.scripted.set("POST /api/v2/keys", [
+      { status: 201, body: { data } },
+      { status: 201, body: { data: { ...data, scope: { kind: "worker" } } } },
+      { status: 422, body: { error: { name: ["has already been taken"] } } },
+    ]);
+    const k = await client.createKey({
+      name: "ci",
+      scope: { kind: "api", agents: ["bot"], actsForPeople: true },
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/keys",
+      body: { name: "ci", scope: { kind: "api", agents: ["bot"], acts_for_people: true } },
+    });
+    expect(k).toEqual({
+      name: "ci",
+      scope: { kind: "api", agents: "all" },
+      insertedAt: "t",
+      token: "nrn_x",
+    });
+    await client.createKey({
+      name: "w",
+      scope: { kind: "worker", gardId: 3, capabilities: ["llm", "tools"] },
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      name: "w",
+      scope: { kind: "worker", gard_id: 3, capabilities: ["llm", "tools"] },
+    });
+    await expect(
+      client.createKey({ name: "ci", scope: { kind: "api", agents: "all" } }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("lists keys and deletes one by encoded name", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/keys", [
+      { status: 200, body: { data: [{ name: "ci", scope: { kind: "api" }, inserted_at: "t" }] } },
+    ]);
+    api.scripted.set("DELETE /api/v2/keys/my%20key", [{ status: 204, body: undefined }]);
+    expect(await client.listKeys()).toEqual([
+      { name: "ci", scope: { kind: "api" }, insertedAt: "t" },
+    ]);
+    await client.deleteKey("my key");
+    expect(api.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v2/keys/my%20key" });
+  });
+
+  it("lists connected workers", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/workers", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              worker_id: "w1",
+              capabilities: ["llm", "tools"],
+              tools: ["a"],
+              tool_count: 1,
+              packs: [{ pack: "p", tools: ["a"] }],
+              gard: null,
+              agents: "all",
+              shared: false,
+              draining: false,
+              serverless: false,
+              connected_at: "t",
+            },
+          ],
+        },
+      },
+    ]);
+    const [w] = await client.listWorkers();
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/workers" });
+    expect(w).toMatchObject({ workerId: "w1", toolCount: 1, connectedAt: "t", serverless: false });
+  });
+});
+
+describe("NornsClient serverless workers and stand-ins", () => {
+  const wire = {
+    id: 3,
+    worker_id: "w1",
+    wake_url: "https://w.example/wake",
+    tools: [{ name: "t", description: "d", input_schema: { type: "object" }, pack: "p" }],
+    capabilities: ["tools"],
+    enabled: true,
+    agents: "all",
+    awake: false,
+    last_woken_at: null,
+    inserted_at: "t0",
+    updated_at: "t1",
+  };
+  const parsed = {
+    id: 3,
+    workerId: "w1",
+    wakeUrl: "https://w.example/wake",
+    tools: [{ name: "t", description: "d", inputSchema: { type: "object" }, pack: "p" }],
+    capabilities: ["tools"],
+    enabled: true,
+    agents: "all",
+    awake: false,
+    lastWokenAt: null,
+    insertedAt: "t0",
+    updatedAt: "t1",
+  };
+
+  it("creates a serverless worker, sending no secret", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/serverless_workers", [
+      { status: 201, body: { data: { ...wire, secret: "s3" } } },
+      { status: 422, body: { error: { worker_id: ["has already been taken"] } } },
+    ]);
+    const w = await client.createServerlessWorker({
+      workerId: "w1",
+      wakeUrl: "https://w.example/wake",
+      tools: [{ name: "t", description: "d", inputSchema: { type: "object" }, pack: "p" }],
+      capabilities: ["tools"],
+      enabled: true,
+      agents: ["triage"],
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/serverless_workers",
+      body: {
+        worker_id: "w1",
+        wake_url: "https://w.example/wake",
+        tools: [{ name: "t", description: "d", input_schema: { type: "object" }, pack: "p" }],
+        capabilities: ["tools"],
+        enabled: true,
+        agents: ["triage"],
+      },
+    });
+    expect(api.requests.at(-1)?.body).not.toHaveProperty("secret");
+    expect(w).toEqual({ ...parsed, secret: "s3" });
+    await expect(
+      client.createServerlessWorker({ workerId: "w1", wakeUrl: "https://w.example/wake" }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(api.requests.at(-1)?.body).toEqual({
+      worker_id: "w1",
+      wake_url: "https://w.example/wake",
+    });
+  });
+
+  it("lists and gets serverless workers without a secret", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/serverless_workers", [{ status: 200, body: { data: [wire] } }]);
+    api.scripted.set("GET /api/v2/serverless_workers/3", [{ status: 200, body: { data: wire } }]);
+    expect(await client.listServerlessWorkers()).toEqual([parsed]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/serverless_workers",
+    });
+    const w = await client.getServerlessWorker(3);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/serverless_workers/3",
+    });
+    expect(w).toEqual(parsed);
+    expect(w).not.toHaveProperty("secret");
+  });
+
+  it("updates a serverless worker, sending only the fields given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/serverless_workers/3", [
+      { status: 200, body: { data: { ...wire, enabled: false } } },
+      { status: 200, body: { data: wire } },
+    ]);
+    const w = await client.updateServerlessWorker(3, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/serverless_workers/3",
+      body: { enabled: false },
+    });
+    expect(w.enabled).toBe(false);
+    await client.updateServerlessWorker(3, {
+      workerId: "w2",
+      wakeUrl: "https://w.example/2",
+      tools: [],
+      capabilities: ["llm"],
+      agents: "all",
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      worker_id: "w2",
+      wake_url: "https://w.example/2",
+      tools: [],
+      capabilities: ["llm"],
+      agents: "all",
+    });
+  });
+
+  it("deletes a serverless worker", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/serverless_workers/3", [{ status: 204, body: undefined }]);
+    expect(await client.deleteServerlessWorker(3)).toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/serverless_workers/3",
+    });
+  });
+
+  it("wakes a serverless worker (202: queued)", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/serverless_workers/3/wake", [
+      { status: 202, body: { data: { worker_id: "w1", status: "waking" } } },
+    ]);
+    expect(await client.wakeServerlessWorker(3)).toEqual({ workerId: "w1", status: "waking" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/serverless_workers/3/wake",
+    });
+  });
+
+  it("asks for stand-ins", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/credentials/stand-ins", [
+      {
+        status: 200,
+        body: {
+          data: {
+            person: "ann",
+            stand_ins: { github: "nst_abc" },
+            agent_id: 7,
+            expires_in: 300,
+          },
+        },
+      },
+      {
+        status: 200,
+        body: { data: { person: "bo", stand_ins: {}, agent_id: 7, expires_in: 300 } },
+      },
+    ]);
+    expect(await client.standIns("pls", ["github"], { person: "ann" })).toEqual({
+      person: "ann",
+      standIns: { github: "nst_abc" },
+      agentId: 7,
+      expiresIn: 300,
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/credentials/stand-ins",
+      body: { agent: "pls", credentials: ["github"], person: "ann" },
+    });
+    await client.standIns(7, ["github"]);
+    expect(api.requests.at(-1)?.body).toEqual({ agent: 7, credentials: ["github"] });
+  });
+});
+
 describe("run summary and fork", () => {
   const runRow = {
     id: 50,

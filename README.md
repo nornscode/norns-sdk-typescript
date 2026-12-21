@@ -223,6 +223,101 @@ await client.restoreAgent("pls");                 // { ...agent, restored, skipp
 
 Deleting and restoring need a key over every Agent; a creator key gets a 403 (`NornsApiError`).
 
+### Connectors and connections
+
+```ts
+await client.listConnectors();
+const c = await client.createConnection({ name: "support", connector: "slack", secrets: { bot_token } });
+await client.listConnections();
+await client.getConnection(c.id);                       // { ...connection, bindings }
+await client.updateConnection(c.id, { enabled: false });
+await client.updateConnection(c.id, { agent: null });   // any agent; leave `agent` out to change nothing
+await client.listConnectionMessages(c.id, { limit: 20 });
+const r = await client.createConnectionRoute(c.id, { subagent: "mgr", match: { dm: true }, conversation: "chat" });
+await client.deleteConnectionRoute(c.id, r.id);
+await client.deleteConnection(c.id);
+```
+
+### OAuth apps and credentials
+
+Secrets (`clientSecret`, `secret`) are write-only: responses carry only `clientSecretSet` / `secretSet`.
+
+```ts
+const p = await client.createOAuthProvider({ preset: "github", clientId, clientSecret });
+await client.listOAuthProviders();
+await client.getOAuthProvider(p.id);
+await client.updateOAuthProvider(p.id, { userinfoUrl: null });   // null clears it; leave the key out to keep it
+await client.listOAuthGrants();
+await client.deleteOAuthGrant(grantId);                          // revoke
+await client.deleteOAuthProvider(p.id);
+
+const c = await client.createCredential({ name: "stripe", hosts: ["api.stripe.com"], secret });
+await client.listCredentials();
+await client.getCredential(c.id);
+await client.updateCredential(c.id, { secret: newSecret });      // rotate; nothing can be cleared
+await client.deleteCredential(c.id);
+```
+
+### Triggers, events and hooks
+
+```ts
+const t = await client.createTrigger({ subagentId: 3, name: "digest", message: "Summarise", kind: "schedule", cron: "@daily" });
+await client.listTriggers({ subagentId: 3 });
+await client.getTrigger(t.id);
+await client.updateTrigger(t.id, { enabled: false });
+await client.updateTrigger(t.id, { postTo: null });   // null clears it; leave the key out to keep it
+const { runId } = await client.fireTrigger(t.id);     // a busy agent is a 409 NornsApiError
+await client.sendEvent("deploy.done", { env: "prod" }); // { status, event, fired, skipped }
+await client.deleteTrigger(t.id);
+
+const h = await client.createHook({ subagentId: 3, name: "github", signatureType: "github", signingSecret });
+await client.listHooks();
+await client.getHook(h.id);                            // h.token and h.path come from the server
+await client.updateHook(h.id, { messagePath: null }); // null clears it
+await client.deleteHook(h.id);
+```
+
+### Sessions, keys and workers
+
+```ts
+await client.listSessions({ limit: 50, archived: false, subagents: false });
+const s = await client.getSession(12);                  // with messages and runs
+await client.updateSession(12, { title: "Billing" });  // null clears the title
+await client.deleteSession(12);                         // archives; 409 while a run is active
+await client.deleteSession(12, { force: true });        // archive anyway
+await client.restoreSession(12);
+
+const k = await client.createKey({ name: "ci", scope: { kind: "api", agents: "all" } });
+k.token;                                                // shown once; listKeys() never has it
+await client.listKeys();
+await client.deleteKey("ci");                           // by name
+await client.listWorkers();                             // connected workers, not serverless ones
+```
+
+Key and worker admin need a key over all agents; any other key gets a 403.
+
+### Serverless workers and stand-ins
+
+```ts
+const w = await client.createServerlessWorker({
+  workerId: "edge",
+  wakeUrl: "https://edge.example/wake",
+  capabilities: ["tools"],
+  agents: "all",
+});
+w.secret;                                              // verifies wake signatures; create response only
+await client.listServerlessWorkers();                  // listWorkers() leaves these out
+await client.getServerlessWorker(w.id);                // the numeric id, not workerId
+await client.updateServerlessWorker(w.id, { enabled: false }); // only given fields are sent
+await client.wakeServerlessWorker(w.id);               // { workerId, status: "waking" }: queued only
+await client.deleteServerlessWorker(w.id);
+
+const s = await client.standIns("pls", ["github"], { person: "ann" });
+s.standIns.github;                                     // "nst_..."; lasts s.expiresIn seconds
+```
+
+Serverless worker admin needs a key over all agents; any other key gets a 403.
+
 ### Grants and goals
 
 ```ts

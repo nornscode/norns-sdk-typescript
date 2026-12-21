@@ -339,6 +339,560 @@ export interface AgentDefinitionVersion {
   definition?: Record<string, unknown>;
 }
 
+// --- Connectors and connections ---
+
+/** A connector kind a connection can be made from, as `listConnectors()` returns it. */
+export interface Connector {
+  name: string;
+  title: string;
+  summary: string;
+  needs: string;
+  secrets: unknown[];
+  config: unknown[];
+  /** A gateway serving this connector is connected. */
+  served: boolean;
+  hosted: boolean;
+  firstParty: boolean;
+}
+
+/** A messaging identity an Account's Agents share. Secrets are never returned, only their names. */
+export interface Connection {
+  id: number;
+  name: string;
+  connector: string;
+  /** The Agent that may use it; null when any Agent may. */
+  agentId: number | null;
+  config: Record<string, unknown>;
+  secretsSet: string[];
+  enabled: boolean;
+  hosted: boolean;
+  status: string | null;
+  statusDetail: string | null;
+  statusAt: string | null;
+  identity: unknown;
+  gateway: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+/** Where a connection's messages go, as `getConnection()` lists it. */
+export interface ConnectionBinding {
+  agent: string;
+  agentId: number;
+  channel: string | null;
+  subagent: string | null;
+  match: Record<string, unknown> | null;
+  routeId: number | null;
+}
+
+/** One connection with its bindings, as `getConnection()` returns it. */
+export interface ConnectionDetail extends Connection {
+  bindings: ConnectionBinding[];
+}
+
+/** A message through a connection. */
+export interface ConnectionMessage {
+  id: number;
+  direction: string;
+  status: string;
+  text: string | null;
+  detail: unknown;
+  address: unknown;
+  channel: string | null;
+  conversationKey: string | null;
+  agentId: number | null;
+  subagentId: number | null;
+  runId: number | null;
+  insertedAt: string;
+}
+
+/** A route from a connection to a subagent. */
+export interface ConnectionRoute {
+  id: number;
+  agent: string;
+  agentId: number;
+  subagent: string;
+  match: Record<string, unknown> | null;
+  conversation: string | null;
+  insertedAt: string;
+}
+
+/** How a route groups messages into conversations. */
+export type RouteConversation = "thread" | "chat" | "sender";
+
+/** What a route matches: direct messages, mentions, and/or listed chats or senders. */
+export interface RouteMatch {
+  dm?: boolean;
+  mention?: boolean;
+  chats?: string[];
+  senders?: string[];
+}
+
+export interface CreateConnectionOptions {
+  name: string;
+  connector: string;
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+  hosted?: boolean;
+  /** Write-only: lowercase names to strings, never returned. */
+  secrets?: Record<string, string>;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the connection. */
+  agent?: number | string;
+}
+
+export interface UpdateConnectionOptions {
+  name?: string;
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+  hosted?: boolean;
+  secrets?: Record<string, string>;
+  /**
+   * Who may use the connection. Sent only when the key is present: an Agent id
+   * or slug restricts it; `null` or `""` opens it to any Agent (a key over
+   * every Agent only). Leave the key out to change nothing.
+   */
+  agent?: number | string | null;
+}
+
+export interface CreateConnectionRouteOptions {
+  /** The subagent's name; an unknown one is a 422. */
+  subagent: string;
+  /** The subagent's Agent, by id or slug. */
+  agent?: number | string;
+  match?: RouteMatch;
+  conversation?: RouteConversation;
+}
+
+export interface OAuthProvider {
+  id: number;
+  name: string;
+  preset: string | null;
+  agentId: number | null;
+  authorizeUrl: string;
+  tokenUrl: string;
+  userinfoUrl: string | null;
+  clientId: string;
+  /** Whether a client secret is stored; the secret itself is never returned. */
+  clientSecretSet: boolean;
+  scopes: string[];
+  authParams: Record<string, string>;
+  redirectUri: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface OAuthGrant {
+  id: number;
+  /** The OAuth app's name. */
+  provider: string;
+  /** The Agent's slug. */
+  agent: string;
+  agentId: number;
+  personId: string | null;
+  personName: string | null;
+  identity: unknown;
+  scopes: string[];
+  status: string;
+  statusDetail: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOAuthProviderOptions {
+  /** Lowercase letters, digits, `-` and `_`; defaults to `preset` on the server. */
+  name?: string;
+  /** A built-in service; fills in the URLs and scopes left out. */
+  preset?: string;
+  authorizeUrl?: string;
+  tokenUrl?: string;
+  userinfoUrl?: string;
+  clientId?: string;
+  /** Write-only: never returned, only `clientSecretSet`. */
+  clientSecret?: string;
+  scopes?: string[];
+  /** Extra authorize-URL parameters. */
+  authParams?: Record<string, string>;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the app. */
+  agent?: number | string;
+}
+
+export interface UpdateOAuthProviderOptions {
+  name?: string;
+  authorizeUrl?: string;
+  tokenUrl?: string;
+  /**
+   * The one optional URL. Sent only when the key is present: a URL sets it,
+   * `null` clears it. Leave the key out to change nothing.
+   */
+  userinfoUrl?: string | null;
+  clientId?: string;
+  /** Write-only: rotates the stored secret. */
+  clientSecret?: string;
+  /** To clear, send `[]`. */
+  scopes?: string[];
+  /** To clear, send `{}`. */
+  authParams?: Record<string, string>;
+}
+
+export interface Credential {
+  id: number;
+  name: string;
+  /** `"secret"` or `"github_app"`. */
+  kind: string;
+  agentId: number | null;
+  /** The only hosts the secret is ever sent to. */
+  hosts: string[];
+  /** The OAuth app whose token is used instead of a stored secret. */
+  oauthProvider: string | null;
+  /** Whether a secret is stored; the secret itself is never returned. */
+  secretSet: boolean;
+  lastUsedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCredentialOptions {
+  /** Lowercase letters, digits, `-` and `_`. */
+  name: string;
+  hosts?: string[];
+  /** An OAuth app's name: use the caller's own token instead of a stored secret. */
+  oauthProvider?: string;
+  /** `"secret"` (the default) or `"github_app"`. */
+  kind?: string;
+  /** A `github_app`'s id. */
+  appId?: string;
+  /** Write-only: never returned, only `secretSet`. */
+  secret?: string;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the credential. */
+  agent?: number | string;
+}
+
+export interface UpdateCredentialOptions {
+  hosts?: string[];
+  appId?: string;
+  /** Write-only: rotates the stored secret. */
+  secret?: string;
+}
+
+// --- Triggers, events and hooks ---
+
+/** Where a trigger's runs post their answer. */
+export interface TriggerPostTo {
+  /** A connection's id or name. */
+  connection: number | string;
+  /** A chat id or name. */
+  chat: string;
+}
+
+export interface Trigger {
+  id: number;
+  subagentId: number;
+  name: string;
+  /** `"schedule"`, `"event"` or `"once"`. */
+  kind: string;
+  cron: string | null;
+  timezone: string | null;
+  event: string | null;
+  eventFilter: Record<string, unknown> | null;
+  message: string;
+  conversationKey: string | null;
+  enabled: boolean;
+  lastFiredAt: string | null;
+  fireAt: string | null;
+  selfScheduled: boolean;
+  postTo: { connection: number | string; chat: string } | null;
+  createdByRunId: number | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateTriggerOptions {
+  subagentId: number | string;
+  name: string;
+  /** What the run is started with. */
+  message: string;
+  /** `"schedule"` (the server default), `"event"` or `"once"`. */
+  kind?: string;
+  /** A schedule's cron: five fields, or an alias such as `@daily`. */
+  cron?: string;
+  /** IANA name; the server defaults to `Etc/UTC`. */
+  timezone?: string;
+  /** An event trigger's event name: `[a-z0-9][a-z0-9_.:-]{0,99}`. */
+  event?: string;
+  /** Top-level payload keys mapped to a string, number, bool or null that must match. */
+  eventFilter?: Record<string, unknown>;
+  /** Picks the conversation each run joins. */
+  conversationKey?: string;
+  enabled?: boolean;
+  /** A one-off trigger's ISO 8601 datetime. */
+  fireAt?: string;
+  postTo?: TriggerPostTo;
+}
+
+/**
+ * Only the options given are sent. `cron`, `event`, `conversationKey`,
+ * `fireAt` and `postTo` are sent whenever the key is present, even as
+ * `null`, which clears them.
+ */
+export interface UpdateTriggerOptions {
+  name?: string;
+  kind?: string;
+  cron?: string | null;
+  timezone?: string;
+  event?: string | null;
+  eventFilter?: Record<string, unknown>;
+  message?: string;
+  conversationKey?: string | null;
+  enabled?: boolean;
+  fireAt?: string | null;
+  postTo?: TriggerPostTo | null;
+}
+
+export interface ListTriggersOptions {
+  /** List one subagent's triggers. */
+  subagentId?: number | string;
+}
+
+/** The answer to firing a trigger: the whole body, not under `data`. */
+export interface FireTriggerResult {
+  status: string;
+  runId: number;
+}
+
+/** The answer to sending an event: the whole body, not under `data`. */
+export interface SendEventResult {
+  status: string;
+  event: string;
+  /** The triggers that started a run. */
+  fired: unknown[];
+  /** Triggers that matched but did not run (a busy conversation, most often). */
+  skipped: unknown[];
+}
+
+export interface Hook {
+  id: number;
+  subagentId: number;
+  name: string;
+  /** Generated by the server. */
+  token: string;
+  path: string;
+  messagePath: string | null;
+  conversationKeyPath: string | null;
+  /** `"none"`, `"github"`, `"stripe"` or `"slack"`. */
+  signatureType: string;
+  enabled: boolean;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateHookOptions {
+  subagentId: number | string;
+  name: string;
+  /** Where in the incoming JSON to read the run's message. */
+  messagePath?: string;
+  /** Where in the incoming JSON to read the conversation key. */
+  conversationKeyPath?: string;
+  /** `"none"` (the server default), `"github"`, `"stripe"` or `"slack"`. */
+  signatureType?: string;
+  /** Write-only; needed for any signature type but `"none"`. */
+  signingSecret?: string;
+  enabled?: boolean;
+}
+
+/** `messagePath` and `conversationKeyPath` are sent whenever the key is present; `null` clears them. */
+export interface UpdateHookOptions {
+  name?: string;
+  messagePath?: string | null;
+  conversationKeyPath?: string | null;
+  signatureType?: string;
+  /** Write-only: rotates the secret. */
+  signingSecret?: string;
+  enabled?: boolean;
+}
+
+// --- Sessions, keys and workers ---
+
+/** How a session's run ended, as listed on a single session. */
+export interface SessionRun {
+  id: number;
+  status: string;
+}
+
+/** A conversation across subagents; its id is the conversation id. */
+export interface Session {
+  id: number;
+  key: string;
+  subagentId: number;
+  subagentName: string | null;
+  gardId: number | null;
+  messageCount: number;
+  summary: string | null;
+  title: string | null;
+  /** The live state of its process, or `"stopped"`. */
+  status: string;
+  /** The latest run. */
+  run: Run | null;
+  /** The first user turn's content. */
+  firstMessage: unknown;
+  /** Set while the session is archived. */
+  archivedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on `getSession()`. */
+  messages?: Record<string, unknown>[];
+  /** Only on `getSession()`. */
+  runs?: SessionRun[];
+}
+
+export interface ListSessionsOptions {
+  /** The server defaults to 100 and caps at 500. */
+  limit?: number;
+  /** `true` lists only the archived sessions. */
+  archived?: boolean;
+  /** `false` leaves out sub-subagent conversations. */
+  subagents?: boolean;
+}
+
+/** `title` is sent whenever the key is present; `null` or blank clears it. */
+export interface UpdateSessionOptions {
+  title?: string | null;
+}
+
+export interface DeleteSessionOptions {
+  /** Archive even while the latest run is active (otherwise a 409). */
+  force?: boolean;
+}
+
+/** What a key may reach. */
+export type ApiKeyScope =
+  | {
+      kind: "api";
+      /** `"all"`, `"created"` (a creator key) or a list of agent ids or slugs. */
+      agents: "all" | "created" | (number | string)[];
+      actsForPeople?: boolean;
+    }
+  | {
+      kind: "worker";
+      gardId: number;
+      /** A non-empty subset of `"llm"` and `"tools"`. */
+      capabilities: string[];
+    };
+
+export interface ApiKey {
+  name: string;
+  /** The scope as the server stores it (wire shape). */
+  scope: Record<string, unknown>;
+  insertedAt: string;
+}
+
+/** A key as created: `token` is shown only here, once. */
+export interface CreatedApiKey extends ApiKey {
+  token: string;
+}
+
+export interface CreateKeyOptions {
+  /** 1 to 100 characters, unique in the account. */
+  name: string;
+  scope: ApiKeyScope;
+}
+
+/** A worker currently connected to the account. */
+export interface ConnectedWorker {
+  workerId: string;
+  capabilities: string[];
+  /** Tool names. */
+  tools: string[];
+  toolCount: number;
+  packs: { pack: string; tools: string[] }[] | Record<string, unknown>[];
+  gard: unknown;
+  agents: unknown;
+  shared: boolean;
+  draining: boolean;
+  serverless: boolean;
+  connectedAt: string | null;
+}
+
+// --- Serverless workers and stand-ins ---
+
+/** A tool a serverless worker declares. */
+export interface ServerlessWorkerTool {
+  name: string;
+  description: string;
+  /** A JSON schema; sent as `input_schema`. */
+  inputSchema: Record<string, unknown>;
+  /** Matches `[a-z0-9][a-z0-9_.-]{0,62}`. */
+  pack?: string;
+}
+
+/** A serverless worker, declared once and woken by Norns when work arrives. */
+export interface ServerlessWorker {
+  /** The numeric row id the other calls take, not `workerId`. */
+  id: number;
+  workerId: string;
+  wakeUrl: string;
+  tools: ServerlessWorkerTool[];
+  /** A subset of `"llm"` and `"tools"`. */
+  capabilities: string[];
+  enabled: boolean;
+  /** `"all"` or the agent ids. */
+  agents: "all" | (number | string)[];
+  awake: boolean;
+  lastWokenAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on the `createServerlessWorker()` response, once. */
+  secret?: string;
+}
+
+/** There is no `secret` option: the server generates it. */
+export interface CreateServerlessWorkerOptions {
+  /** Unique in the account. */
+  workerId: string;
+  /** The http(s) URL Norns calls to wake the worker. */
+  wakeUrl: string;
+  tools?: ServerlessWorkerTool[];
+  /** A non-empty subset of `"llm"` and `"tools"`; the server defaults to `["tools"]`. */
+  capabilities?: string[];
+  /** The server defaults to true. */
+  enabled?: boolean;
+  /** `"all"` or a non-empty list of agent ids or slugs; the server defaults to the default agent. */
+  agents?: "all" | (number | string)[];
+}
+
+/** Only the fields given are sent. */
+export interface UpdateServerlessWorkerOptions {
+  workerId?: string;
+  wakeUrl?: string;
+  tools?: ServerlessWorkerTool[];
+  capabilities?: string[];
+  enabled?: boolean;
+  agents?: "all" | (number | string)[];
+}
+
+/** The answer to a wake: the wake was queued, not that the worker connected. */
+export interface WakeServerlessWorkerResult {
+  workerId: string;
+  /** `"waking"`. */
+  status: string;
+}
+
+export interface StandInsOptions {
+  /** Default: the first `person:` owner of a subagent that names the credentials. */
+  person?: string;
+}
+
+/** Stand-in tokens for work outside a run; the secrets are never included. */
+export interface StandIns {
+  person: string;
+  /** Credential name to its `nst_...` stand-in token. */
+  standIns: Record<string, string>;
+  agentId: number;
+  /** Seconds the stand-ins last (300). */
+  expiresIn: number;
+}
+
 // --- Run summary, fork, tools, run webhooks ---
 
 /** A fixed-size account of what a run did, as the server builds it (`GET /api/v2/runs/{id}/summary`). */
