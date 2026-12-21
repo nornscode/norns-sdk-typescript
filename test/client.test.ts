@@ -1758,3 +1758,172 @@ describe("sessions, keys and workers", () => {
     expect(w).toMatchObject({ workerId: "w1", toolCount: 1, connectedAt: "t", serverless: false });
   });
 });
+
+describe("NornsClient serverless workers and stand-ins", () => {
+  const wire = {
+    id: 3,
+    worker_id: "w1",
+    wake_url: "https://w.example/wake",
+    tools: [{ name: "t", description: "d", input_schema: { type: "object" }, pack: "p" }],
+    capabilities: ["tools"],
+    enabled: true,
+    agents: "all",
+    awake: false,
+    last_woken_at: null,
+    inserted_at: "t0",
+    updated_at: "t1",
+  };
+  const parsed = {
+    id: 3,
+    workerId: "w1",
+    wakeUrl: "https://w.example/wake",
+    tools: [{ name: "t", description: "d", inputSchema: { type: "object" }, pack: "p" }],
+    capabilities: ["tools"],
+    enabled: true,
+    agents: "all",
+    awake: false,
+    lastWokenAt: null,
+    insertedAt: "t0",
+    updatedAt: "t1",
+  };
+
+  it("creates a serverless worker, sending no secret", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/serverless_workers", [
+      { status: 201, body: { data: { ...wire, secret: "s3" } } },
+      { status: 422, body: { error: { worker_id: ["has already been taken"] } } },
+    ]);
+    const w = await client.createServerlessWorker({
+      workerId: "w1",
+      wakeUrl: "https://w.example/wake",
+      tools: [{ name: "t", description: "d", inputSchema: { type: "object" }, pack: "p" }],
+      capabilities: ["tools"],
+      enabled: true,
+      agents: ["triage"],
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/serverless_workers",
+      body: {
+        worker_id: "w1",
+        wake_url: "https://w.example/wake",
+        tools: [{ name: "t", description: "d", input_schema: { type: "object" }, pack: "p" }],
+        capabilities: ["tools"],
+        enabled: true,
+        agents: ["triage"],
+      },
+    });
+    expect(api.requests.at(-1)?.body).not.toHaveProperty("secret");
+    expect(w).toEqual({ ...parsed, secret: "s3" });
+    await expect(
+      client.createServerlessWorker({ workerId: "w1", wakeUrl: "https://w.example/wake" }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(api.requests.at(-1)?.body).toEqual({
+      worker_id: "w1",
+      wake_url: "https://w.example/wake",
+    });
+  });
+
+  it("lists and gets serverless workers without a secret", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/serverless_workers", [{ status: 200, body: { data: [wire] } }]);
+    api.scripted.set("GET /api/v2/serverless_workers/3", [{ status: 200, body: { data: wire } }]);
+    expect(await client.listServerlessWorkers()).toEqual([parsed]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/serverless_workers",
+    });
+    const w = await client.getServerlessWorker(3);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/serverless_workers/3",
+    });
+    expect(w).toEqual(parsed);
+    expect(w).not.toHaveProperty("secret");
+  });
+
+  it("updates a serverless worker, sending only the fields given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/serverless_workers/3", [
+      { status: 200, body: { data: { ...wire, enabled: false } } },
+      { status: 200, body: { data: wire } },
+    ]);
+    const w = await client.updateServerlessWorker(3, { enabled: false });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/serverless_workers/3",
+      body: { enabled: false },
+    });
+    expect(w.enabled).toBe(false);
+    await client.updateServerlessWorker(3, {
+      workerId: "w2",
+      wakeUrl: "https://w.example/2",
+      tools: [],
+      capabilities: ["llm"],
+      agents: "all",
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      worker_id: "w2",
+      wake_url: "https://w.example/2",
+      tools: [],
+      capabilities: ["llm"],
+      agents: "all",
+    });
+  });
+
+  it("deletes a serverless worker", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/serverless_workers/3", [{ status: 204, body: undefined }]);
+    expect(await client.deleteServerlessWorker(3)).toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/serverless_workers/3",
+    });
+  });
+
+  it("wakes a serverless worker (202: queued)", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/serverless_workers/3/wake", [
+      { status: 202, body: { data: { worker_id: "w1", status: "waking" } } },
+    ]);
+    expect(await client.wakeServerlessWorker(3)).toEqual({ workerId: "w1", status: "waking" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/serverless_workers/3/wake",
+    });
+  });
+
+  it("asks for stand-ins", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/credentials/stand-ins", [
+      {
+        status: 200,
+        body: {
+          data: {
+            person: "ann",
+            stand_ins: { github: "nst_abc" },
+            agent_id: 7,
+            expires_in: 300,
+          },
+        },
+      },
+      {
+        status: 200,
+        body: { data: { person: "bo", stand_ins: {}, agent_id: 7, expires_in: 300 } },
+      },
+    ]);
+    expect(await client.standIns("pls", ["github"], { person: "ann" })).toEqual({
+      person: "ann",
+      standIns: { github: "nst_abc" },
+      agentId: 7,
+      expiresIn: 300,
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/credentials/stand-ins",
+      body: { agent: "pls", credentials: ["github"], person: "ann" },
+    });
+    await client.standIns(7, ["github"]);
+    expect(api.requests.at(-1)?.body).toEqual({ agent: 7, credentials: ["github"] });
+  });
+});

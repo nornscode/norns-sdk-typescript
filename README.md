@@ -278,6 +278,28 @@ await client.listWorkers();                             // connected workers, no
 
 Key and worker admin need a key over all agents; any other key gets a 403.
 
+### Serverless workers and stand-ins
+
+```ts
+const w = await client.createServerlessWorker({
+  workerId: "edge",
+  wakeUrl: "https://edge.example/wake",
+  capabilities: ["tools"],
+  agents: "all",
+});
+w.secret;                                              // verifies wake signatures; create response only
+await client.listServerlessWorkers();                  // listWorkers() leaves these out
+await client.getServerlessWorker(w.id);                // the numeric id, not workerId
+await client.updateServerlessWorker(w.id, { enabled: false }); // only given fields are sent
+await client.wakeServerlessWorker(w.id);               // { workerId, status: "waking" }: queued only
+await client.deleteServerlessWorker(w.id);
+
+const s = await client.standIns("pls", ["github"], { person: "ann" });
+s.standIns.github;                                     // "nst_..."; lasts s.expiresIn seconds
+```
+
+Serverless worker admin needs a key over all agents; any other key gets a 403.
+
 ### Grants and goals
 
 ```ts
