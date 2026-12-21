@@ -403,6 +403,179 @@ describe("new core features", () => {
     });
   });
 
+  const grantRow = {
+    id: 4,
+    from: { id: 8, slug: "other", name: "other" },
+    to: { id: 3, slug: "pls", name: "pls" },
+    door: "support",
+    created_by: "web",
+    expires_at: null,
+    inserted_at: "x",
+  };
+
+  const goalRow = {
+    id: 12,
+    agent_id: 3,
+    subagent_id: 9,
+    title: "Reach 1,000",
+    target: "1,000 followers",
+    done_when: [],
+    status: "active",
+    note_version: 1,
+    fresh_runs: true,
+    metric: { name: "followers", target: 1000, direction: "up", value: 40 },
+    milestones: [{ id: 5, title: "First 100", status: "pending", needs_approval: true }],
+    inserted_at: "x",
+    updated_at: "y",
+  };
+
+  it("grants, lists and revokes who may ask an Agent", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/grants", [{ status: 201, body: { data: grantRow } }]);
+    const grant = await client.grant("pls", "other", "support", {
+      expiresAt: "2027-01-01T00:00:00Z",
+    });
+    expect(grant).toMatchObject({ id: 4, door: "support", from: { slug: "other" } });
+    expect(api.requests.at(-1)?.body).toEqual({
+      from: "other",
+      door: "support",
+      expires_at: "2027-01-01T00:00:00Z",
+    });
+
+    api.scripted.set("GET /api/v2/agents/pls/grants", [
+      {
+        status: 200,
+        body: { data: { doors: [{ name: "support" }], incoming: [grantRow], outgoing: [] } },
+      },
+    ]);
+    const grants = await client.listGrants("pls");
+    expect(grants.incoming[0]?.createdBy).toBe("web");
+    expect(grants.outgoing).toEqual([]);
+    expect(grants.doors).toHaveLength(1);
+
+    api.scripted.set("DELETE /api/v2/agents/pls/grants/4", [{ status: 204, body: undefined }]);
+    await expect(client.revokeGrant("pls", 4)).resolves.toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/agents/pls/grants/4",
+    });
+  });
+
+  it("creates a goal with a snake_cased body", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/goals", [{ status: 201, body: { data: goalRow } }]);
+    const goal = await client.createGoal("pls", {
+      subagent: "growth-daily",
+      title: "Reach 1,000",
+      target: "1,000 followers",
+      metric: { name: "followers", target: 1000 },
+      budgetUsd: 150,
+      freshRuns: true,
+      milestones: [{ title: "First 100", check: "followers >= 100", needsApproval: true }],
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      subagent: "growth-daily",
+      title: "Reach 1,000",
+      target: "1,000 followers",
+      metric: { name: "followers", target: 1000 },
+      budget_usd: 150,
+      fresh_runs: true,
+      milestones: [{ title: "First 100", check: "followers >= 100", needs_approval: true }],
+    });
+    expect(goal).toMatchObject({ id: 12, agentId: 3, status: "active", freshRuns: true });
+    expect(goal.metric).toMatchObject({ name: "followers", value: 40 });
+    expect(goal.milestones[0]).toMatchObject({ id: 5, needsApproval: true });
+  });
+
+  it("lists goals, filtered by status", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals", [{ status: 200, body: { data: [goalRow] } }]);
+    const goals = await client.listGoals("pls", { status: "active,paused" });
+    expect(goals.map((g) => g.id)).toEqual([12]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/goals",
+      query: "?status=active%2Cpaused",
+    });
+  });
+
+  it("reads one goal in full", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals/12", [
+      {
+        status: 200,
+        body: {
+          data: {
+            ...goalRow,
+            spent_usd: "1.2500",
+            runs: 3,
+            recent_changes: [{ kind: "note", at: "z", data: { text: "hi" }, run_id: 7 }],
+          },
+        },
+      },
+    ]);
+    const goal = await client.getGoal("pls", 12);
+    expect(goal).toMatchObject({ spentUsd: "1.2500", runs: 3 });
+    expect(goal.recentChanges[0]).toMatchObject({ kind: "note", runId: 7 });
+  });
+
+  it("updates a goal with a PATCH", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/agents/pls/goals/12", [
+      { status: 200, body: { data: { ...goalRow, status: "paused" } } },
+    ]);
+    const goal = await client.updateGoal("pls", 12, {
+      status: "paused",
+      dropMilestones: [5],
+      addMilestones: [{ title: "Next", dueAt: "2027-01-01T00:00:00Z" }],
+      checker: "",
+    });
+    expect(goal.status).toBe("paused");
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/agents/pls/goals/12",
+      body: {
+        status: "paused",
+        drop_milestones: [5],
+        add_milestones: [{ title: "Next", due_at: "2027-01-01T00:00:00Z" }],
+        checker: "",
+      },
+    });
+  });
+
+  it("reads a goal's entries with filters", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals/12/entries", [
+      {
+        status: 200,
+        body: { data: [{ kind: "metric", at: "z", data: { value: 40 }, by: "agent" }] },
+      },
+    ]);
+    const entries = await client.goalEntries("pls", 12, { kind: "metric", limit: 5, beforeId: 9 });
+    expect(entries).toEqual([
+      { kind: "metric", at: "z", data: { value: 40 }, runId: null, by: "agent" },
+    ]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/goals/12/entries",
+      query: "?kind=metric&limit=5&before_id=9",
+    });
+  });
+
+  it("decides a milestone", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/goals/12/milestones/5/decide", [
+      { status: 200, body: { data: goalRow } },
+    ]);
+    const goal = await client.decideMilestone("pls", 12, 5, false, { note: "not yet" });
+    expect(goal.id).toBe(12);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/goals/12/milestones/5/decide",
+      body: { approve: false, note: "not yet" },
+    });
+  });
+
   it("pushes an Agent's whole definition with channels", async () => {
     const { client, api } = makeClient();
     api.scripted.set("PUT /api/v2/agents/pls", [

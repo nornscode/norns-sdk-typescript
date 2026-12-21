@@ -199,6 +199,21 @@ await client.restoreAgent("pls");                 // { ...agent, restored, skipp
 
 Deleting and restoring need a key over every Agent; a creator key gets a 403 (`NornsApiError`).
 
+### Grants and goals
+
+```ts
+await client.grant("pls", "other-agent", "support");  // let other-agent ask pls at its "support" door
+await client.listGrants("pls");                       // { doors, incoming, outgoing }
+await client.revokeGrant("pls", grantId);
+
+const goal = await client.createGoal("pls", { subagent: "growth-daily", title: "Reach 1,000", target: "1,000 followers" });
+await client.listGoals("pls", { status: "active" });
+await client.getGoal("pls", goal.id);                 // with spend and recent changes
+await client.updateGoal("pls", goal.id, { status: "paused" });
+await client.goalEntries("pls", goal.id, { kind: "metric", limit: 20 });
+await client.decideMilestone("pls", goal.id, milestoneId, true);
+```
+
 ## Tools
 
 `tool()` takes a [Zod](https://zod.dev) schema for `input`. The JSON Schema the model sees is derived from it, `execute` receives the parsed, typed object, and a call that fails validation is reported back to the model as an error rather than reaching your code.
