@@ -10,6 +10,9 @@ import {
   StreamClosedError,
 } from "./errors.js";
 import type {
+  ApiKey,
+  ApiKeyScope,
+  ConnectedWorker,
   Connection,
   ConnectionBinding,
   ConnectionDetail,
@@ -19,22 +22,29 @@ import type {
   CreateConnectionOptions,
   CreateConnectionRouteOptions,
   CreateCredentialOptions,
+  CreatedApiKey,
   CreateHookOptions,
+  CreateKeyOptions,
   CreateOAuthProviderOptions,
   CreateTriggerOptions,
   Credential,
+  DeleteSessionOptions,
   FireTriggerResult,
   Hook,
+  ListSessionsOptions,
   ListTriggersOptions,
   OAuthGrant,
   OAuthProvider,
   RouteMatch,
   SendEventResult,
+  Session,
+  SessionRun,
   Trigger,
   UpdateConnectionOptions,
   UpdateCredentialOptions,
   UpdateHookOptions,
   UpdateOAuthProviderOptions,
+  UpdateSessionOptions,
   UpdateTriggerOptions,
 } from "./types.js";
 import {
@@ -1487,6 +1497,127 @@ export class NornsClient {
   }
 
   // --- End triggers, events and hooks ---
+
+  // --- Sessions, keys and workers ---
+
+  /**
+   * The sessions this key can see, newest-updated first (no paging). Only
+   * the options given are sent. `limit` defaults to 100 on the server and is
+   * capped at 500. `archived: true` lists only the archived sessions (the
+   * default lists only the others). `subagents: false` leaves out
+   * sub-subagent (child) conversations; the server includes them by default.
+   */
+  async listSessions(options: ListSessionsOptions = {}): Promise<Session[]> {
+    const query: Record<string, string | number> = {};
+    if (options.limit !== undefined) query.limit = options.limit;
+    if (options.archived !== undefined) query.archived = String(options.archived);
+    if (options.subagents !== undefined) query.subagents = String(options.subagents);
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/sessions", { query });
+    return res.data.map(parseSession);
+  }
+
+  /**
+   * One session, with its `messages` and `runs` (`{ id, status }` each). An
+   * archived session can still be read by id. A session that is unknown or
+   * out of this key's scope is a 404 `NornsApiError`.
+   */
+  async getSession(id: number | string): Promise<Session> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}`,
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Rename a session and return it (without its messages). The title is the
+   * only field, so it is sent whenever the key is present; the server trims
+   * it and cuts it to 200 characters. An empty or blank title, or `null`,
+   * clears it. Leaving `title` out sends an empty body, which also clears it.
+   */
+  async updateSession(id: number | string, options: UpdateSessionOptions): Promise<Session> {
+    const body: Raw = {};
+    if ("title" in options) body.title = options.title;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Archive a session; it is not deleted. Its messages, runs and events stay,
+   * it leaves the list and its live process stops. `restoreSession()` undoes
+   * it. While the session's latest run is active (pending, running or
+   * waiting) the server refuses with a 409 `NornsApiError`; `force: true`
+   * (sent as the query `force=true`) archives it anyway. `force` is sent
+   * only when given.
+   */
+  async deleteSession(id: number | string, options: DeleteSessionOptions = {}): Promise<void> {
+    const query: Record<string, string> = {};
+    if (options.force !== undefined) query.force = String(options.force);
+    await this.#request("DELETE", `/api/v2/sessions/${encodeURIComponent(String(id))}`, {
+      query,
+    });
+  }
+
+  /** Bring an archived session back and return it (`archivedAt` is null again). */
+  async restoreSession(id: number | string): Promise<Session> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/sessions/${encodeURIComponent(String(id))}/restore`,
+    );
+    return parseSession(res.data);
+  }
+
+  /**
+   * Create an API key. Account-wide admin: only a key over every agent may
+   * call it, any other key (a creator key included) gets a 403
+   * `NornsApiError`.
+   *
+   * The `token` on the returned key is returned ONCE, here. The server keeps
+   * only its hash and `listKeys()` never shows it, so save it now. `name` is
+   * 1 to 100 characters and unique in the account; a duplicate name or other
+   * validation error is a 422 `NornsApiError`.
+   */
+  async createKey(options: CreateKeyOptions): Promise<CreatedApiKey> {
+    const body: Raw = { name: options.name, scope: serializeKeyScope(options.scope) };
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/keys", { body });
+    return { ...parseApiKey(res.data), token: res.data.token as string };
+  }
+
+  /**
+   * The account's keys (tokens are never included). Account-wide admin: a
+   * key that is not over every agent gets a 403 `NornsApiError`.
+   */
+  async listKeys(): Promise<ApiKey[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/keys");
+    return res.data.map(parseApiKey);
+  }
+
+  /**
+   * Revoke a key by name (keys are addressed by name, not id). Its next
+   * request is a 401, and a worker connected on a revoked worker key is
+   * disconnected. An unknown name is a 404 `NornsApiError`; a key that is
+   * not over every agent gets a 403.
+   */
+  async deleteKey(name: string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/keys/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * The workers currently connected to the account. Serverless workers are
+   * not listed (this is not a registry of declared or sleeping ones).
+   * Account-wide admin: a key that is not over every agent gets a 403
+   * `NornsApiError`.
+   */
+  async listWorkers(): Promise<ConnectedWorker[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/workers");
+    return res.data.map(parseWorker);
+  }
+
+  // --- End sessions, keys and workers ---
 }
 
 // --- Helpers ---
@@ -2028,5 +2159,61 @@ function parseHook(h: Raw): Hook {
     enabled: h.enabled as boolean,
     insertedAt: h.inserted_at as string,
     updatedAt: h.updated_at as string,
+  };
+}
+
+// --- Parsers: sessions, keys and workers ---
+
+function parseSession(s: Raw): Session {
+  return {
+    id: s.id as number,
+    key: s.key as string,
+    subagentId: s.subagent_id as number,
+    subagentName: (s.subagent_name as string | null) ?? null,
+    gardId: (s.gard_id as number | null) ?? null,
+    messageCount: (s.message_count as number) ?? 0,
+    summary: (s.summary as string | null) ?? null,
+    title: (s.title as string | null) ?? null,
+    status: s.status as string,
+    run: s.run ? parseRun(s.run as Raw) : null,
+    firstMessage: s.first_message ?? null,
+    archivedAt: (s.archived_at as string | null) ?? null,
+    insertedAt: s.inserted_at as string,
+    updatedAt: s.updated_at as string,
+    ...(s.messages !== undefined ? { messages: s.messages as Raw[] } : {}),
+    ...(s.runs !== undefined ? { runs: s.runs as SessionRun[] } : {}),
+  };
+}
+
+function serializeKeyScope(scope: ApiKeyScope): Raw {
+  if (scope.kind === "worker") {
+    return { kind: "worker", gard_id: scope.gardId, capabilities: scope.capabilities };
+  }
+  const out: Raw = { kind: "api", agents: scope.agents };
+  if (scope.actsForPeople !== undefined) out.acts_for_people = scope.actsForPeople;
+  return out;
+}
+
+function parseApiKey(k: Raw): ApiKey {
+  return {
+    name: k.name as string,
+    scope: k.scope as Raw,
+    insertedAt: k.inserted_at as string,
+  };
+}
+
+function parseWorker(w: Raw): ConnectedWorker {
+  return {
+    workerId: w.worker_id as string,
+    capabilities: (w.capabilities as string[]) ?? [],
+    tools: (w.tools as string[]) ?? [],
+    toolCount: (w.tool_count as number) ?? 0,
+    packs: (w.packs as Raw[]) ?? [],
+    gard: w.gard ?? null,
+    agents: w.agents ?? null,
+    shared: (w.shared as boolean) ?? false,
+    draining: (w.draining as boolean) ?? false,
+    serverless: (w.serverless as boolean) ?? false,
+    connectedAt: (w.connected_at as string | null) ?? null,
   };
 }
