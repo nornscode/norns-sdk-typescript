@@ -288,3 +288,36 @@ export type StreamEvent =
   | { type: string; data: Tagged & Record<string, unknown> };
 
 export const TERMINAL_EVENTS: ReadonlySet<string> = new Set(["completed", "error", "superseded"]);
+
+// --- Agent records: /api/v2/agents ---
+
+/** An Agent as `/api/v2/agents` lists it: an `AppAgent` and how it is served. */
+export interface AgentRecord extends AppAgent {
+  /** `"shared"` or the account's own workers. */
+  workers: string | null;
+  /** Provider to credential name; never the key. */
+  modelKeys: Record<string, string>;
+  /** Who owns its definition, e.g. `"code"` or `"norns"`. */
+  definitionOwner: string | null;
+}
+
+/** One Agent with its subagents, as `getAgentRecord()` returns it. */
+export interface AgentRecordDetail extends AgentRecord {
+  subagents: AgentInfo[];
+}
+
+/** What `restoreAgent()` returns: the Agent, and the subagents restored or left archived. */
+export interface RestoredAgent extends AgentRecord {
+  restored: string[];
+  skipped: string[];
+}
+
+/** One version of an Agent's definition. */
+export interface AgentDefinitionVersion {
+  number: number;
+  diff: Record<string, unknown>;
+  summary: string | null;
+  insertedAt: string;
+  /** Only on `getAgentDefinition()`, not in the version list. */
+  definition?: Record<string, unknown>;
+}

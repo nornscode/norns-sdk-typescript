@@ -10,7 +10,10 @@ import {
   StreamClosedError,
 } from "./errors.js";
 import {
+  type AgentDefinitionVersion,
   type AgentInfo,
+  type AgentRecord,
+  type AgentRecordDetail,
   type AgentSpend,
   type AppAgent,
   type Conversation,
@@ -23,6 +26,7 @@ import {
   type MessageResult,
   type Milestone,
   type Outcome,
+  type RestoredAgent,
   type Run,
   type RunEvent,
   type RunStatus,
@@ -731,6 +735,99 @@ export class NornsClient {
     },
   };
 
+  // --- Agent records: /api/v2/agents ---
+  // `agents.list()` and `agents.get()` read /api/v2/subagents; these are the
+  // Agents themselves.
+
+  /** The Agents this key can see; `archived: true` lists the archived ones instead. */
+  async listAgentRecords(options: { archived?: boolean } = {}): Promise<AgentRecord[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/agents", {
+      query: options.archived ? { archived: "true" } : undefined,
+    });
+    return res.data.map(parseAgentRecord);
+  }
+
+  /**
+   * Create an Agent; only the fields given are sent. A key over every Agent
+   * may set any; a creator key makes Agents served by shared workers (else
+   * 422). `workers` is `"shared"` or the account's own, `definitionOwner`
+   * who owns the definition (`"code"` or `"norns"`).
+   */
+  async createAgent(
+    options: { name?: string; slug?: string; workers?: string; definitionOwner?: string } = {},
+  ): Promise<AgentRecord> {
+    const body: Record<string, string> = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.slug !== undefined) body.slug = options.slug;
+    if (options.workers !== undefined) body.workers = options.workers;
+    if (options.definitionOwner !== undefined) body.definition_owner = options.definitionOwner;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/agents", { body });
+    return parseAgentRecord(res.data);
+  }
+
+  /** An Agent by id or slug, with its subagents. */
+  async getAgentRecord(agent: AgentRef): Promise<AgentRecordDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}`,
+    );
+    return {
+      ...parseAgentRecord(res.data),
+      subagents: ((res.data.subagents as Raw[]) ?? []).map(parseAgent),
+    };
+  }
+
+  /**
+   * Delete an Agent, or archive it (with its subagents, runs stay) if it
+   * ever held a subagent. A subagent run under way refuses with 409 unless
+   * `force: true`; the default Agent cannot be deleted (409). Needs a key
+   * over every Agent: a creator key gets 403.
+   */
+  async deleteAgent(agent: AgentRef, options: { force?: boolean } = {}): Promise<void> {
+    await this.#request("DELETE", `/api/v2/agents/${encodeURIComponent(String(agent))}`, {
+      query: options.force ? { force: "true" } : undefined,
+    });
+  }
+
+  /**
+   * Restore an archived Agent and the subagents archived with it. Needs a
+   * key over every Agent: a creator key gets 403.
+   */
+  async restoreAgent(agent: AgentRef): Promise<RestoredAgent> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/restore`,
+    );
+    return {
+      ...parseAgentRecord(res.data),
+      restored: (res.data.restored as string[]) ?? [],
+      skipped: (res.data.skipped as string[]) ?? [],
+    };
+  }
+
+  /**
+   * An Agent's latest definition version. Throws `NotFoundError` when it
+   * has none yet (nothing has pushed one).
+   */
+  async getAgentDefinition(agent: AgentRef): Promise<AgentDefinitionVersion> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/definition`,
+    );
+    return parseAgentDefinitionVersion(res.data);
+  }
+
+  /** An Agent's definition versions (without the definition itself). */
+  async listAgentVersions(agent: AgentRef): Promise<AgentDefinitionVersion[]> {
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/versions`,
+    );
+    return res.data.map(parseAgentDefinitionVersion);
+  }
+
+  // --- End agent records ---
+
   // --- Internals ---
 
   async #resolveAgentId(agent: AgentRef): Promise<number> {
@@ -1221,4 +1318,26 @@ function originRefused(err: unknown): boolean {
   if (!(err instanceof NornsApiError) || err.status !== 422) return false;
   const body = err.body as { error?: unknown } | undefined;
   return typeof body?.error === "object" && body.error !== null && "origin_run_id" in body.error;
+}
+
+// --- Parsers: agent records ---
+
+function parseAgentRecord(a: Raw): AgentRecord {
+  return {
+    ...parseAppAgent(a),
+    workers: (a.workers as string | null) ?? null,
+    modelKeys: (a.model_keys as Record<string, string>) ?? {},
+    definitionOwner: (a.definition_owner as string | null) ?? null,
+  };
+}
+
+function parseAgentDefinitionVersion(v: Raw): AgentDefinitionVersion {
+  const version: AgentDefinitionVersion = {
+    number: v.number as number,
+    diff: (v.diff as Raw) ?? {},
+    summary: (v.summary as string | null) ?? null,
+    insertedAt: v.inserted_at as string,
+  };
+  if (v.definition !== undefined) version.definition = (v.definition as Raw) ?? {};
+  return version;
 }

@@ -613,3 +613,154 @@ describe("new core features", () => {
     });
   });
 });
+
+describe("NornsClient agent records", () => {
+  const record = {
+    id: 3,
+    name: "pls",
+    slug: "pls",
+    archived_at: null,
+    paused: false,
+    spend_caps: { hourly_usd: null, daily_usd: null },
+    workers: "shared",
+    model_keys: { anthropic: "main" },
+    definition_owner: "code",
+    inserted_at: "2026-10-15T00:00:00Z",
+  };
+
+  it("lists Agents, and the archived ones on request", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents", [
+      { status: 200, body: { data: [record] } },
+      { status: 200, body: { data: [{ ...record, archived_at: "2026-11-01T00:00:00Z" }] } },
+    ]);
+    const live = await client.listAgentRecords();
+    expect(live[0]).toMatchObject({ slug: "pls", workers: "shared", definitionOwner: "code" });
+    expect(live[0]?.modelKeys).toEqual({ anthropic: "main" });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents", query: "" });
+    const archived = await client.listAgentRecords({ archived: true });
+    expect(archived[0]?.archivedAt).toBe("2026-11-01T00:00:00Z");
+    expect(api.requests.at(-1)?.query).toBe("?archived=true");
+  });
+
+  it("creates an Agent, sending only the fields given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents", [
+      { status: 201, body: { data: record } },
+      { status: 201, body: { data: record } },
+    ]);
+    const created = await client.createAgent({
+      name: "pls",
+      slug: "pls",
+      workers: "shared",
+      definitionOwner: "code",
+    });
+    expect(created.id).toBe(3);
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/agents" });
+    expect(api.requests.at(-1)?.body).toEqual({
+      name: "pls",
+      slug: "pls",
+      workers: "shared",
+      definition_owner: "code",
+    });
+    await client.createAgent({ slug: "pls" });
+    expect(api.requests.at(-1)?.body).toEqual({ slug: "pls" });
+  });
+
+  it("gets an Agent with its subagents", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/my%20agent", [
+      { status: 200, body: { data: { ...record, subagents: [bot] } } },
+    ]);
+    const agent = await client.getAgentRecord("my agent");
+    expect(agent.subagents[0]?.name).toBe("support-bot");
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/my%20agent" });
+  });
+
+  it("deletes an Agent: 204 with no body, force as a query", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/agents/pls", [
+      { status: 204, body: undefined },
+      { status: 204, body: undefined },
+    ]);
+    await expect(client.deleteAgent("pls")).resolves.toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/agents/pls",
+      query: "",
+      body: undefined,
+    });
+    await client.deleteAgent("pls", { force: true });
+    expect(api.requests.at(-1)?.query).toBe("?force=true");
+  });
+
+  it("surfaces a creator key's 403 on delete and restore", async () => {
+    const { client, api } = makeClient();
+    const forbidden = { status: 403, body: { error: "forbidden" } };
+    api.scripted.set("DELETE /api/v2/agents/pls", [forbidden]);
+    api.scripted.set("POST /api/v2/agents/pls/restore", [forbidden]);
+    await expect(client.deleteAgent("pls")).rejects.toMatchObject({ status: 403 });
+    await expect(client.restoreAgent("pls")).rejects.toBeInstanceOf(NornsApiError);
+  });
+
+  it("restores an Agent, with what came back and what was skipped", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/restore", [
+      { status: 200, body: { data: { ...record, restored: ["manager"], skipped: ["old"] } } },
+    ]);
+    const restored = await client.restoreAgent("pls");
+    expect(restored).toMatchObject({ slug: "pls", restored: ["manager"], skipped: ["old"] });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/restore",
+      body: undefined,
+    });
+  });
+
+  it("reads the latest definition, and 404s when there is none", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/definition", [
+      {
+        status: 200,
+        body: {
+          data: {
+            number: 2,
+            diff: { added: ["manager"] },
+            summary: "added manager",
+            inserted_at: "2026-10-16T00:00:00Z",
+            definition: { subagents: [] },
+          },
+        },
+      },
+      { status: 404, body: { error: "this agent has no definition yet" } },
+    ]);
+    const def = await client.getAgentDefinition("pls");
+    expect(def).toMatchObject({
+      number: 2,
+      summary: "added manager",
+      definition: { subagents: [] },
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/definition",
+    });
+    await expect(client.getAgentDefinition("pls")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("lists definition versions without the definition", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/3/versions", [
+      {
+        status: 200,
+        body: {
+          data: [{ number: 1, diff: {}, summary: null, inserted_at: "2026-10-15T00:00:00Z" }],
+        },
+      },
+    ]);
+    const versions = await client.listAgentVersions(3);
+    expect(versions).toEqual([
+      { number: 1, diff: {}, summary: null, insertedAt: "2026-10-15T00:00:00Z" },
+    ]);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/3/versions" });
+  });
+});

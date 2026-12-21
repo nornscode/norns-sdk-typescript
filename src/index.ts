@@ -77,7 +77,10 @@ export {
   tool,
 } from "./tool.js";
 export type {
+  AgentDefinitionVersion,
   AgentInfo,
+  AgentRecord,
+  AgentRecordDetail,
   AgentSpend,
   AgentSummary,
   AppAgent,
@@ -91,6 +94,7 @@ export type {
   MessageResult,
   Milestone,
   Outcome,
+  RestoredAgent,
   Run,
   RunEvent,
   RunStatus,
