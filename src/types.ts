@@ -123,6 +123,101 @@ export interface AgentSpend {
   paused: boolean;
 }
 
+/** A grant: one Agent may ask another at one of its doors. */
+export interface Grant {
+  id: number;
+  /** The Agent that may ask. */
+  from: AgentSummary | null;
+  /** The Agent that is asked. */
+  to: AgentSummary | null;
+  door: string;
+  createdBy: string | null;
+  expiresAt: string | null;
+  insertedAt: string;
+}
+
+export interface AgentSummary {
+  id: number;
+  slug: string;
+  name: string;
+}
+
+/** What `client.listGrants()` returns. */
+export interface Grants {
+  /** The Agent's declared doors. */
+  doors: unknown[];
+  /** Who may ask it. */
+  incoming: Grant[];
+  /** Whom it may ask. */
+  outgoing: Grant[];
+}
+
+export type GoalStatus = "active" | "paused" | "done" | "abandoned" | "missed";
+
+/** A metric a goal tracks. `value` is the latest reading. */
+export interface GoalMetric {
+  name: string;
+  unit: string | null;
+  target: number | null;
+  direction: "up" | "down";
+  value: number | null;
+}
+
+export interface Milestone {
+  id: number;
+  title: string;
+  status: string;
+  check: string | null;
+  dueAt: string | null;
+  completedAt: string | null;
+  evidence: string | null;
+  needsApproval: boolean;
+  checkResult: unknown;
+}
+
+/** One line of a goal's log: a note, metric reading, milestone or status change. */
+export interface GoalEntry {
+  kind: string;
+  at: string;
+  data: Record<string, unknown>;
+  runId: number | null;
+  by: unknown;
+}
+
+export interface Goal {
+  id: number;
+  agentId: number;
+  subagentId: number;
+  title: string;
+  target: string;
+  doneWhen: string[];
+  status: GoalStatus;
+  statusNote: string | null;
+  noteVersion: number;
+  startedAt: string | null;
+  deadline: string | null;
+  daysLeft: number | null;
+  freshRuns: boolean;
+  metric: GoalMetric | null;
+  /** Subagent that grades each milestone's evidence, if one is set. */
+  checked: boolean;
+  reviewCron: string | null;
+  budget: { usd: number; spentUsd: number | null } | null;
+  milestones: Milestone[];
+  createdBy: string | null;
+  publicPath: string | null;
+  publicTools: string[];
+  finishedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on a goal read in full (`getGoal`, `createGoal`, ...). */
+  spentUsd: string | null;
+  runs: number | null;
+  report: GoalEntry | null;
+  metricSeries: unknown[];
+  recentChanges: GoalEntry[];
+}
+
 export interface Conversation {
   id: number;
   agentId: number;
@@ -209,4 +304,37 @@ export interface AgentStatus {
   runId?: number | null;
   step?: number;
   messageCount?: number;
+}
+
+// --- Agent records: /api/v2/agents ---
+
+/** An Agent as `/api/v2/agents` lists it: an `AppAgent` and how it is served. */
+export interface AgentRecord extends AppAgent {
+  /** `"shared"` or the account's own workers. */
+  workers: string | null;
+  /** Provider to credential name; never the key. */
+  modelKeys: Record<string, string>;
+  /** Who owns its definition, e.g. `"code"` or `"norns"`. */
+  definitionOwner: string | null;
+}
+
+/** One Agent with its subagents, as `getAgentRecord()` returns it. */
+export interface AgentRecordDetail extends AgentRecord {
+  subagents: AgentInfo[];
+}
+
+/** What `restoreAgent()` returns: the Agent, and the subagents restored or left archived. */
+export interface RestoredAgent extends AgentRecord {
+  restored: string[];
+  skipped: string[];
+}
+
+/** One version of an Agent's definition. */
+export interface AgentDefinitionVersion {
+  number: number;
+  diff: Record<string, unknown>;
+  summary: string | null;
+  insertedAt: string;
+  /** Only on `getAgentDefinition()`, not in the version list. */
+  definition?: Record<string, unknown>;
 }

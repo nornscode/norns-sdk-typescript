@@ -10,13 +10,24 @@ import {
   StreamClosedError,
 } from "./errors.js";
 import {
+  type AgentDefinitionVersion,
   type AgentInfo,
+  type AgentRecord,
+  type AgentRecordDetail,
   type AgentSpend,
   type AgentStatus,
   type AppAgent,
   type Conversation,
+  type Goal,
+  type GoalEntry,
+  type GoalMetric,
+  type GoalStatus,
+  type Grant,
+  type Grants,
   type MessageResult,
+  type Milestone,
   type Outcome,
+  type RestoredAgent,
   type Run,
   type RunEvent,
   type RunStatus,
@@ -135,6 +146,86 @@ export interface DefineResult {
   /** Subagents dropped from the definition but kept because a run is under way. */
   kept: string[];
   subagents: AgentInfo[];
+}
+
+export interface GrantOptions {
+  /** An ISO 8601 time; the grant lapses then. */
+  expiresAt?: string;
+}
+
+export interface GoalMetricInput {
+  name: string;
+  unit?: string;
+  target?: number;
+  direction?: "up" | "down";
+}
+
+export interface GoalMilestoneInput {
+  title: string;
+  check?: string;
+  /** ISO 8601. */
+  dueAt?: string;
+  needsApproval?: boolean;
+}
+
+/** A goal for `createGoal()`. One open goal per subagent. */
+export interface NewGoal {
+  /** The subagent (name or id) that works toward it. */
+  subagent: AgentRef;
+  title: string;
+  target: string;
+  doneWhen?: string[];
+  metric?: GoalMetricInput;
+  /** ISO 8601. */
+  deadline?: string;
+  budgetUsd?: number;
+  statusNote?: string;
+  milestones?: GoalMilestoneInput[];
+  /** Start each scheduled run in a new conversation (the server default is on). */
+  freshRuns?: boolean;
+  /** A subagent that grades each milestone's evidence. */
+  checker?: string;
+  reviewCron?: string;
+  reviewTimezone?: string;
+  /** Give the goal a read-only public page. */
+  public?: boolean;
+  /** Tools whose arguments and results the public page shows. */
+  publicTools?: string[];
+}
+
+/** Changes for `updateGoal()`; a field left out is unchanged. */
+export interface GoalChanges {
+  title?: string;
+  target?: string;
+  doneWhen?: string[];
+  metric?: GoalMetricInput;
+  deadline?: string | null;
+  budgetUsd?: number | null;
+  statusNote?: string;
+  status?: Exclude<GoalStatus, "missed">;
+  addMilestones?: GoalMilestoneInput[];
+  /** Milestone ids. */
+  dropMilestones?: number[];
+  freshRuns?: boolean;
+  /** `""` removes the checker. */
+  checker?: string;
+  reviewCron?: string | null;
+  reviewTimezone?: string;
+  /** `false` turns the public page off and kills its link. */
+  public?: boolean;
+  publicTools?: string[];
+}
+
+export interface ListGoalsOptions {
+  /** One status, or several comma-separated (`"active,paused"`). */
+  status?: string;
+}
+
+export interface GoalEntriesOptions {
+  kind?: string;
+  limit?: number;
+  /** Only entries older than this entry id, to page back. */
+  beforeId?: number;
 }
 
 /** A spend cap in dollars (a number or decimal string); `null` removes it. */
@@ -522,6 +613,142 @@ export class NornsClient {
     return parseAppAgent(res.data);
   }
 
+  // --- Grants: who may ask whom ---
+
+  /**
+   * Let `fromAgent` ask `agent` at `door` (one of `agent`'s declared doors).
+   * Made with a key that can see `agent`: the Agent being asked decides.
+   *
+   *     await client.grant("pls", "other-agent", "support");
+   */
+  async grant(
+    agent: AgentRef,
+    fromAgent: string,
+    door: string,
+    options: GrantOptions = {},
+  ): Promise<Grant> {
+    const body: Record<string, unknown> = { from: fromAgent, door };
+    if (options.expiresAt !== undefined) body.expires_at = options.expiresAt;
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/grants`,
+      { body },
+    );
+    return parseGrant(res.data);
+  }
+
+  /** An Agent's doors, who may ask it (`incoming`) and whom it may ask (`outgoing`). */
+  async listGrants(agent: AgentRef): Promise<Grants> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/grants`,
+    );
+    return {
+      doors: (res.data.doors as unknown[]) ?? [],
+      incoming: ((res.data.incoming as Raw[]) ?? []).map(parseGrant),
+      outgoing: ((res.data.outgoing as Raw[]) ?? []).map(parseGrant),
+    };
+  }
+
+  /** Revoke a grant on `agent`, by the id `grant()` or `listGrants()` gave. */
+  async revokeGrant(agent: AgentRef, grantId: number): Promise<void> {
+    await this.#request(
+      "DELETE",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/grants/${encodeURIComponent(String(grantId))}`,
+    );
+  }
+
+  // --- Goals ---
+
+  /**
+   * Give a subagent a goal to work toward over many runs. While it is
+   * active, every run of that subagent carries it in its prompt. One open
+   * goal per subagent.
+   *
+   *     await client.createGoal("pls", {
+   *       subagent: "growth-daily",
+   *       title: "Reach 1,000 followers",
+   *       target: "The account has 1,000 followers in 30 days.",
+   *       metric: { name: "followers", target: 1000 },
+   *       milestones: [{ title: "First 100", check: "followers >= 100" }],
+   *     });
+   */
+  async createGoal(agent: AgentRef, goal: NewGoal): Promise<Goal> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals`,
+      { body: { subagent: goal.subagent, ...goalFields(goal) } },
+    );
+    return parseGoal(res.data);
+  }
+
+  /** An Agent's goals, newest first. */
+  async listGoals(agent: AgentRef, options: ListGoalsOptions = {}): Promise<Goal[]> {
+    const query: Record<string, string> = {};
+    if (options.status) query.status = options.status;
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals`,
+      { query },
+    );
+    return res.data.map(parseGoal);
+  }
+
+  /** One goal in full: milestones, status note, metric readings, spend and recent changes. */
+  async getGoal(agent: AgentRef, goalId: number): Promise<Goal> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals/${encodeURIComponent(String(goalId))}`,
+    );
+    return parseGoal(res.data);
+  }
+
+  /** Change a goal as a person: any field, its `status`, or add or drop milestones. */
+  async updateGoal(agent: AgentRef, goalId: number, changes: GoalChanges): Promise<Goal> {
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals/${encodeURIComponent(String(goalId))}`,
+      { body: goalFields(changes) },
+    );
+    return parseGoal(res.data);
+  }
+
+  /** A goal's log, newest first: notes, metric readings, milestones, status changes. */
+  async goalEntries(
+    agent: AgentRef,
+    goalId: number,
+    options: GoalEntriesOptions = {},
+  ): Promise<GoalEntry[]> {
+    const query: Record<string, string | number> = {};
+    if (options.kind) query.kind = options.kind;
+    if (options.limit !== undefined) query.limit = options.limit;
+    if (options.beforeId !== undefined) query.before_id = options.beforeId;
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals/${encodeURIComponent(String(goalId))}/entries`,
+      { query },
+    );
+    return res.data.map(parseGoalEntry);
+  }
+
+  /** Approve a milestone awaiting a person, or send it back with a note. Returns the goal. */
+  async decideMilestone(
+    agent: AgentRef,
+    goalId: number,
+    milestoneId: number,
+    approve: boolean,
+    options: { note?: string } = {},
+  ): Promise<Goal> {
+    const body: Record<string, unknown> = { approve };
+    if (options.note !== undefined) body.note = options.note;
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/goals/${encodeURIComponent(String(goalId))}/milestones/${encodeURIComponent(String(milestoneId))}/decide`,
+      { body },
+    );
+    return parseGoal(res.data);
+  }
+
   // --- Conversations ---
 
   readonly conversations = {
@@ -552,6 +779,99 @@ export class NornsClient {
       );
     },
   };
+
+  // --- Agent records: /api/v2/agents ---
+  // `agents.list()` and `agents.get()` read /api/v2/subagents; these are the
+  // Agents themselves.
+
+  /** The Agents this key can see; `archived: true` lists the archived ones instead. */
+  async listAgentRecords(options: { archived?: boolean } = {}): Promise<AgentRecord[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/agents", {
+      query: options.archived ? { archived: "true" } : undefined,
+    });
+    return res.data.map(parseAgentRecord);
+  }
+
+  /**
+   * Create an Agent; only the fields given are sent. A key over every Agent
+   * may set any; a creator key makes Agents served by shared workers (else
+   * 422). `workers` is `"shared"` or the account's own, `definitionOwner`
+   * who owns the definition (`"code"` or `"norns"`).
+   */
+  async createAgent(
+    options: { name?: string; slug?: string; workers?: string; definitionOwner?: string } = {},
+  ): Promise<AgentRecord> {
+    const body: Record<string, string> = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.slug !== undefined) body.slug = options.slug;
+    if (options.workers !== undefined) body.workers = options.workers;
+    if (options.definitionOwner !== undefined) body.definition_owner = options.definitionOwner;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/agents", { body });
+    return parseAgentRecord(res.data);
+  }
+
+  /** An Agent by id or slug, with its subagents. */
+  async getAgentRecord(agent: AgentRef): Promise<AgentRecordDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}`,
+    );
+    return {
+      ...parseAgentRecord(res.data),
+      subagents: ((res.data.subagents as Raw[]) ?? []).map(parseAgent),
+    };
+  }
+
+  /**
+   * Delete an Agent, or archive it (with its subagents, runs stay) if it
+   * ever held a subagent. A subagent run under way refuses with 409 unless
+   * `force: true`; the default Agent cannot be deleted (409). Needs a key
+   * over every Agent: a creator key gets 403.
+   */
+  async deleteAgent(agent: AgentRef, options: { force?: boolean } = {}): Promise<void> {
+    await this.#request("DELETE", `/api/v2/agents/${encodeURIComponent(String(agent))}`, {
+      query: options.force ? { force: "true" } : undefined,
+    });
+  }
+
+  /**
+   * Restore an archived Agent and the subagents archived with it. Needs a
+   * key over every Agent: a creator key gets 403.
+   */
+  async restoreAgent(agent: AgentRef): Promise<RestoredAgent> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/restore`,
+    );
+    return {
+      ...parseAgentRecord(res.data),
+      restored: (res.data.restored as string[]) ?? [],
+      skipped: (res.data.skipped as string[]) ?? [],
+    };
+  }
+
+  /**
+   * An Agent's latest definition version. Throws `NotFoundError` when it
+   * has none yet (nothing has pushed one).
+   */
+  async getAgentDefinition(agent: AgentRef): Promise<AgentDefinitionVersion> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/definition`,
+    );
+    return parseAgentDefinitionVersion(res.data);
+  }
+
+  /** An Agent's definition versions (without the definition itself). */
+  async listAgentVersions(agent: AgentRef): Promise<AgentDefinitionVersion[]> {
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/versions`,
+    );
+    return res.data.map(parseAgentDefinitionVersion);
+  }
+
+  // --- End agent records ---
 
   // --- Internals ---
 
@@ -864,6 +1184,129 @@ export function parseOutcome(o: Raw): Outcome {
   };
 }
 
+export function parseGrant(g: Raw): Grant {
+  const ref = (a: unknown) => (a ? (a as Grant["from"]) : null);
+  return {
+    id: g.id as number,
+    from: ref(g.from),
+    to: ref(g.to),
+    door: g.door as string,
+    createdBy: (g.created_by as string | null) ?? null,
+    expiresAt: (g.expires_at as string | null) ?? null,
+    insertedAt: g.inserted_at as string,
+  };
+}
+
+function parseMilestone(m: Raw): Milestone {
+  return {
+    id: m.id as number,
+    title: m.title as string,
+    status: m.status as string,
+    check: (m.check as string | null) ?? null,
+    dueAt: (m.due_at as string | null) ?? null,
+    completedAt: (m.completed_at as string | null) ?? null,
+    evidence: (m.evidence as string | null) ?? null,
+    needsApproval: Boolean(m.needs_approval),
+    checkResult: m.check_result ?? null,
+  };
+}
+
+export function parseGoalEntry(e: Raw): GoalEntry {
+  return {
+    kind: e.kind as string,
+    at: e.at as string,
+    data: (e.data as Raw) ?? {},
+    runId: (e.run_id as number | null) ?? null,
+    by: e.by ?? null,
+  };
+}
+
+export function parseGoal(g: Raw): Goal {
+  const metric = g.metric as Raw | null | undefined;
+  const budget = g.budget as Raw | null | undefined;
+  return {
+    id: g.id as number,
+    agentId: g.agent_id as number,
+    subagentId: g.subagent_id as number,
+    title: g.title as string,
+    target: g.target as string,
+    doneWhen: (g.done_when as string[]) ?? [],
+    status: g.status as GoalStatus,
+    statusNote: (g.status_note as string | null) ?? null,
+    noteVersion: (g.note_version as number) ?? 0,
+    startedAt: (g.started_at as string | null) ?? null,
+    deadline: (g.deadline as string | null) ?? null,
+    daysLeft: (g.days_left as number | null) ?? null,
+    freshRuns: Boolean(g.fresh_runs),
+    metric: metric
+      ? ({
+          name: metric.name,
+          unit: metric.unit ?? null,
+          target: metric.target ?? null,
+          direction: metric.direction ?? "up",
+          value: metric.value ?? null,
+        } as GoalMetric)
+      : null,
+    checked: Boolean(g.checked),
+    reviewCron: (g.review_cron as string | null) ?? null,
+    budget: budget
+      ? { usd: budget.usd as number, spentUsd: (budget.spent_usd as number | null) ?? null }
+      : null,
+    milestones: ((g.milestones as Raw[]) ?? []).map(parseMilestone),
+    createdBy: (g.created_by as string | null) ?? null,
+    publicPath: (g.public_path as string | null) ?? null,
+    publicTools: (g.public_tools as string[]) ?? [],
+    finishedAt: (g.finished_at as string | null) ?? null,
+    insertedAt: g.inserted_at as string,
+    updatedAt: g.updated_at as string,
+    spentUsd: (g.spent_usd as string | null) ?? null,
+    runs: (g.runs as number | null) ?? null,
+    report: g.report ? parseGoalEntry(g.report as Raw) : null,
+    metricSeries: (g.metric_series as unknown[]) ?? [],
+    recentChanges: ((g.recent_changes as Raw[]) ?? []).map(parseGoalEntry),
+  };
+}
+
+const GOAL_KEYS: Record<string, string> = {
+  title: "title",
+  target: "target",
+  doneWhen: "done_when",
+  deadline: "deadline",
+  budgetUsd: "budget_usd",
+  statusNote: "status_note",
+  status: "status",
+  dropMilestones: "drop_milestones",
+  freshRuns: "fresh_runs",
+  checker: "checker",
+  reviewCron: "review_cron",
+  reviewTimezone: "review_timezone",
+  public: "public",
+  publicTools: "public_tools",
+};
+
+function milestoneBody(m: GoalMilestoneInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { title: m.title };
+  if (m.check !== undefined) body.check = m.check;
+  if (m.dueAt !== undefined) body.due_at = m.dueAt;
+  if (m.needsApproval !== undefined) body.needs_approval = m.needsApproval;
+  return body;
+}
+
+/** The goal fields of a request body, snake_cased; fields left out stay out. */
+function goalFields(
+  goal: Partial<Omit<NewGoal, "deadline" | "budgetUsd" | "reviewCron">> & GoalChanges,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const [key, wire] of Object.entries(GOAL_KEYS)) {
+    const value = (goal as Raw)[key];
+    if (value !== undefined) body[wire] = value;
+  }
+  if (goal.metric !== undefined) body.metric = { ...goal.metric };
+  if (goal.milestones !== undefined) body.milestones = goal.milestones.map(milestoneBody);
+  if (goal.addMilestones !== undefined) body.add_milestones = goal.addMilestones.map(milestoneBody);
+  return body;
+}
+
 export function parseAppAgent(a: Raw): AppAgent {
   const caps = (a.spend_caps as Raw) ?? {};
   return {
@@ -932,4 +1375,26 @@ export function parseAgentStatus(r: Raw): AgentStatus {
     step: r.step as number | undefined,
     messageCount: r.message_count as number | undefined,
   };
+}
+
+// --- Parsers: agent records ---
+
+function parseAgentRecord(a: Raw): AgentRecord {
+  return {
+    ...parseAppAgent(a),
+    workers: (a.workers as string | null) ?? null,
+    modelKeys: (a.model_keys as Record<string, string>) ?? {},
+    definitionOwner: (a.definition_owner as string | null) ?? null,
+  };
+}
+
+function parseAgentDefinitionVersion(v: Raw): AgentDefinitionVersion {
+  const version: AgentDefinitionVersion = {
+    number: v.number as number,
+    diff: (v.diff as Raw) ?? {},
+    summary: (v.summary as string | null) ?? null,
+    insertedAt: v.inserted_at as string,
+  };
+  if (v.definition !== undefined) version.definition = (v.definition as Raw) ?? {};
+  return version;
 }

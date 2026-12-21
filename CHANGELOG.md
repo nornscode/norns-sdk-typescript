@@ -22,7 +22,15 @@ the new agent options.
 - `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
 - `client.agents.delete()`, `restore()`, `status()` and `runs()`: archive,
   restore, inspect and list the runs of a subagent.
+- `client.listAgentRecords()`, `createAgent()`, `getAgentRecord()`, `deleteAgent()`,
+  `restoreAgent()`, `getAgentDefinition()` and `listAgentVersions()`: the
+  `/api/v2/agents` operations. `agents.list()`/`agents.get()` still read
+  subagents.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
+
+- `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.
+- `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
+  `decideMilestone()`: goals for subagents.
 
 ### Changed
 - Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a

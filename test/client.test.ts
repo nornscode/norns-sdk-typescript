@@ -403,6 +403,179 @@ describe("new core features", () => {
     });
   });
 
+  const grantRow = {
+    id: 4,
+    from: { id: 8, slug: "other", name: "other" },
+    to: { id: 3, slug: "pls", name: "pls" },
+    door: "support",
+    created_by: "web",
+    expires_at: null,
+    inserted_at: "x",
+  };
+
+  const goalRow = {
+    id: 12,
+    agent_id: 3,
+    subagent_id: 9,
+    title: "Reach 1,000",
+    target: "1,000 followers",
+    done_when: [],
+    status: "active",
+    note_version: 1,
+    fresh_runs: true,
+    metric: { name: "followers", target: 1000, direction: "up", value: 40 },
+    milestones: [{ id: 5, title: "First 100", status: "pending", needs_approval: true }],
+    inserted_at: "x",
+    updated_at: "y",
+  };
+
+  it("grants, lists and revokes who may ask an Agent", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/grants", [{ status: 201, body: { data: grantRow } }]);
+    const grant = await client.grant("pls", "other", "support", {
+      expiresAt: "2027-01-01T00:00:00Z",
+    });
+    expect(grant).toMatchObject({ id: 4, door: "support", from: { slug: "other" } });
+    expect(api.requests.at(-1)?.body).toEqual({
+      from: "other",
+      door: "support",
+      expires_at: "2027-01-01T00:00:00Z",
+    });
+
+    api.scripted.set("GET /api/v2/agents/pls/grants", [
+      {
+        status: 200,
+        body: { data: { doors: [{ name: "support" }], incoming: [grantRow], outgoing: [] } },
+      },
+    ]);
+    const grants = await client.listGrants("pls");
+    expect(grants.incoming[0]?.createdBy).toBe("web");
+    expect(grants.outgoing).toEqual([]);
+    expect(grants.doors).toHaveLength(1);
+
+    api.scripted.set("DELETE /api/v2/agents/pls/grants/4", [{ status: 204, body: undefined }]);
+    await expect(client.revokeGrant("pls", 4)).resolves.toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/agents/pls/grants/4",
+    });
+  });
+
+  it("creates a goal with a snake_cased body", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/goals", [{ status: 201, body: { data: goalRow } }]);
+    const goal = await client.createGoal("pls", {
+      subagent: "growth-daily",
+      title: "Reach 1,000",
+      target: "1,000 followers",
+      metric: { name: "followers", target: 1000 },
+      budgetUsd: 150,
+      freshRuns: true,
+      milestones: [{ title: "First 100", check: "followers >= 100", needsApproval: true }],
+    });
+    expect(api.requests.at(-1)?.body).toEqual({
+      subagent: "growth-daily",
+      title: "Reach 1,000",
+      target: "1,000 followers",
+      metric: { name: "followers", target: 1000 },
+      budget_usd: 150,
+      fresh_runs: true,
+      milestones: [{ title: "First 100", check: "followers >= 100", needs_approval: true }],
+    });
+    expect(goal).toMatchObject({ id: 12, agentId: 3, status: "active", freshRuns: true });
+    expect(goal.metric).toMatchObject({ name: "followers", value: 40 });
+    expect(goal.milestones[0]).toMatchObject({ id: 5, needsApproval: true });
+  });
+
+  it("lists goals, filtered by status", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals", [{ status: 200, body: { data: [goalRow] } }]);
+    const goals = await client.listGoals("pls", { status: "active,paused" });
+    expect(goals.map((g) => g.id)).toEqual([12]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/goals",
+      query: "?status=active%2Cpaused",
+    });
+  });
+
+  it("reads one goal in full", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals/12", [
+      {
+        status: 200,
+        body: {
+          data: {
+            ...goalRow,
+            spent_usd: "1.2500",
+            runs: 3,
+            recent_changes: [{ kind: "note", at: "z", data: { text: "hi" }, run_id: 7 }],
+          },
+        },
+      },
+    ]);
+    const goal = await client.getGoal("pls", 12);
+    expect(goal).toMatchObject({ spentUsd: "1.2500", runs: 3 });
+    expect(goal.recentChanges[0]).toMatchObject({ kind: "note", runId: 7 });
+  });
+
+  it("updates a goal with a PATCH", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/agents/pls/goals/12", [
+      { status: 200, body: { data: { ...goalRow, status: "paused" } } },
+    ]);
+    const goal = await client.updateGoal("pls", 12, {
+      status: "paused",
+      dropMilestones: [5],
+      addMilestones: [{ title: "Next", dueAt: "2027-01-01T00:00:00Z" }],
+      checker: "",
+    });
+    expect(goal.status).toBe("paused");
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/agents/pls/goals/12",
+      body: {
+        status: "paused",
+        drop_milestones: [5],
+        add_milestones: [{ title: "Next", due_at: "2027-01-01T00:00:00Z" }],
+        checker: "",
+      },
+    });
+  });
+
+  it("reads a goal's entries with filters", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/goals/12/entries", [
+      {
+        status: 200,
+        body: { data: [{ kind: "metric", at: "z", data: { value: 40 }, by: "agent" }] },
+      },
+    ]);
+    const entries = await client.goalEntries("pls", 12, { kind: "metric", limit: 5, beforeId: 9 });
+    expect(entries).toEqual([
+      { kind: "metric", at: "z", data: { value: 40 }, runId: null, by: "agent" },
+    ]);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/goals/12/entries",
+      query: "?kind=metric&limit=5&before_id=9",
+    });
+  });
+
+  it("decides a milestone", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/goals/12/milestones/5/decide", [
+      { status: 200, body: { data: goalRow } },
+    ]);
+    const goal = await client.decideMilestone("pls", 12, 5, false, { note: "not yet" });
+    expect(goal.id).toBe(12);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/goals/12/milestones/5/decide",
+      body: { approve: false, note: "not yet" },
+    });
+  });
+
   it("pushes an Agent's whole definition with channels", async () => {
     const { client, api } = makeClient();
     api.scripted.set("PUT /api/v2/agents/pls", [
@@ -562,5 +735,156 @@ describe("agents: delete, restore, status, runs", () => {
       path: "/api/v2/subagents/7/runs",
       query: "",
     });
+  });
+});
+
+describe("NornsClient agent records", () => {
+  const record = {
+    id: 3,
+    name: "pls",
+    slug: "pls",
+    archived_at: null,
+    paused: false,
+    spend_caps: { hourly_usd: null, daily_usd: null },
+    workers: "shared",
+    model_keys: { anthropic: "main" },
+    definition_owner: "code",
+    inserted_at: "2026-10-15T00:00:00Z",
+  };
+
+  it("lists Agents, and the archived ones on request", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents", [
+      { status: 200, body: { data: [record] } },
+      { status: 200, body: { data: [{ ...record, archived_at: "2026-11-01T00:00:00Z" }] } },
+    ]);
+    const live = await client.listAgentRecords();
+    expect(live[0]).toMatchObject({ slug: "pls", workers: "shared", definitionOwner: "code" });
+    expect(live[0]?.modelKeys).toEqual({ anthropic: "main" });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents", query: "" });
+    const archived = await client.listAgentRecords({ archived: true });
+    expect(archived[0]?.archivedAt).toBe("2026-11-01T00:00:00Z");
+    expect(api.requests.at(-1)?.query).toBe("?archived=true");
+  });
+
+  it("creates an Agent, sending only the fields given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents", [
+      { status: 201, body: { data: record } },
+      { status: 201, body: { data: record } },
+    ]);
+    const created = await client.createAgent({
+      name: "pls",
+      slug: "pls",
+      workers: "shared",
+      definitionOwner: "code",
+    });
+    expect(created.id).toBe(3);
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/agents" });
+    expect(api.requests.at(-1)?.body).toEqual({
+      name: "pls",
+      slug: "pls",
+      workers: "shared",
+      definition_owner: "code",
+    });
+    await client.createAgent({ slug: "pls" });
+    expect(api.requests.at(-1)?.body).toEqual({ slug: "pls" });
+  });
+
+  it("gets an Agent with its subagents", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/my%20agent", [
+      { status: 200, body: { data: { ...record, subagents: [bot] } } },
+    ]);
+    const agent = await client.getAgentRecord("my agent");
+    expect(agent.subagents[0]?.name).toBe("support-bot");
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/my%20agent" });
+  });
+
+  it("deletes an Agent: 204 with no body, force as a query", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/agents/pls", [
+      { status: 204, body: undefined },
+      { status: 204, body: undefined },
+    ]);
+    await expect(client.deleteAgent("pls")).resolves.toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/agents/pls",
+      query: "",
+      body: undefined,
+    });
+    await client.deleteAgent("pls", { force: true });
+    expect(api.requests.at(-1)?.query).toBe("?force=true");
+  });
+
+  it("surfaces a creator key's 403 on delete and restore", async () => {
+    const { client, api } = makeClient();
+    const forbidden = { status: 403, body: { error: "forbidden" } };
+    api.scripted.set("DELETE /api/v2/agents/pls", [forbidden]);
+    api.scripted.set("POST /api/v2/agents/pls/restore", [forbidden]);
+    await expect(client.deleteAgent("pls")).rejects.toMatchObject({ status: 403 });
+    await expect(client.restoreAgent("pls")).rejects.toBeInstanceOf(NornsApiError);
+  });
+
+  it("restores an Agent, with what came back and what was skipped", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/restore", [
+      { status: 200, body: { data: { ...record, restored: ["manager"], skipped: ["old"] } } },
+    ]);
+    const restored = await client.restoreAgent("pls");
+    expect(restored).toMatchObject({ slug: "pls", restored: ["manager"], skipped: ["old"] });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/restore",
+      body: undefined,
+    });
+  });
+
+  it("reads the latest definition, and 404s when there is none", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/definition", [
+      {
+        status: 200,
+        body: {
+          data: {
+            number: 2,
+            diff: { added: ["manager"] },
+            summary: "added manager",
+            inserted_at: "2026-10-16T00:00:00Z",
+            definition: { subagents: [] },
+          },
+        },
+      },
+      { status: 404, body: { error: "this agent has no definition yet" } },
+    ]);
+    const def = await client.getAgentDefinition("pls");
+    expect(def).toMatchObject({
+      number: 2,
+      summary: "added manager",
+      definition: { subagents: [] },
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/pls/definition",
+    });
+    await expect(client.getAgentDefinition("pls")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("lists definition versions without the definition", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/3/versions", [
+      {
+        status: 200,
+        body: {
+          data: [{ number: 1, diff: {}, summary: null, inserted_at: "2026-10-15T00:00:00Z" }],
+        },
+      },
+    ]);
+    const versions = await client.listAgentVersions(3);
+    expect(versions).toEqual([
+      { number: 1, diff: {}, summary: null, insertedAt: "2026-10-15T00:00:00Z" },
+    ]);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/3/versions" });
   });
 });
