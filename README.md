@@ -174,6 +174,24 @@ await client.runs.recordOutcome(runId, "performed", { score: 4.5, text: "214 lik
 await client.runs.list({ outcome: "performed" }); // or "any", "none"
 ```
 
+## Run summary, fork, tools and webhooks
+
+```ts
+await client.runs.summary(runId);                      // fixed-size account of the run
+const fork = await client.runs.fork(runId, 3, { message: "Try the other approach" }); // { runId, agentId, run }
+
+const { tools, meta } = await client.listTools();      // meta explains an empty list
+await client.toolsHealth({ days: 30, subagentId: 7 }); // { tools, days, meta }
+
+const hook = await client.createRunWebhook("https://example.com/hook", { events: ["run.completed"] });
+hook.secret;                                           // shown once, on create only: store it
+await client.updateRunWebhook(hook.id, { enabled: false });
+await client.testRunWebhook(hook.id);                  // { status: "delivered" | "rejected" | "unreachable", ... }
+await client.listRunWebhooks();
+await client.getRunWebhook(hook.id);
+await client.deleteRunWebhook(hook.id);
+```
+
 ## The Agent: definition, pause, spend caps
 
 On the server an app (`"pls"`) is an **Agent**, and each `defineAgent()` is one of its subagents. These calls take the Agent's slug.

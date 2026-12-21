@@ -66,6 +66,7 @@ import {
   type AgentStatus,
   type AppAgent,
   type Conversation,
+  type ForkResult,
   type Goal,
   type GoalEntry,
   type GoalMetric,
@@ -79,8 +80,15 @@ import {
   type Run,
   type RunEvent,
   type RunStatus,
+  type RunSummary,
+  type RunWebhook,
+  type RunWebhookTestResult,
   type StreamEvent,
   TERMINAL_EVENTS,
+  type ToolHealth,
+  type ToolInfo,
+  type ToolList,
+  type ToolsHealth,
   type WaitingFor,
 } from "./types.js";
 
@@ -151,6 +159,37 @@ export interface ListRunsOptions {
   agentId?: number;
   /** Runs whose newest outcome has this label, or `"any"` (has one) or `"none"`. */
   outcome?: string;
+}
+
+export interface ForkRunOptions {
+  /** Appended as a new user turn after the history up to the step. */
+  message?: string;
+  /** Overrides the original's system prompt; creates a variant subagent. */
+  systemPrompt?: string;
+  /** Overrides the original's model; creates a variant subagent. */
+  model?: string;
+}
+
+export interface ToolsHealthOptions {
+  /** The window in days. The server defaults to 7 and caps it at 90. */
+  days?: number;
+  /** Narrow to one subagent. */
+  subagentId?: number;
+}
+
+export interface CreateRunWebhookOptions {
+  /** A subset of `run.waiting`, `run.completed`, `run.failed`, `run.superseded`. */
+  events?: string[];
+  enabled?: boolean;
+  /** An Agent's id or slug. A key over every Agent may leave it out: the webhook then hears them all. */
+  agent?: AgentRef;
+}
+
+export interface UpdateRunWebhookOptions {
+  url?: string;
+  events?: string[];
+  /** `false` disables it. */
+  enabled?: boolean;
 }
 
 export interface RecordOutcomeOptions {
@@ -548,6 +587,45 @@ export class NornsClient {
       return res.data.map(parseOutcome);
     },
 
+    /**
+     * A fixed-size account of what a run did (a few KB, however long the
+     * run). Use it instead of `events()` when the whole log is more than you
+     * need. The server's summary is returned as is.
+     */
+    summary: async (runId: number): Promise<RunSummary> => {
+      const res = await this.#request<{ data: RunSummary }>(
+        "GET",
+        `/api/v2/runs/${encodeURIComponent(String(runId))}/summary`,
+      );
+      return res.data;
+    },
+
+    /**
+     * Fork a run at `step`: a new run, in a fresh conversation, that starts
+     * from the original's history up to that step. `message` is appended as
+     * a new user turn; `systemPrompt` or `model` override the original's and
+     * create a variant subagent. The server answers 422 (`NornsApiError`)
+     * for a negative step or one beyond the run's last.
+     *
+     *     const fork = await client.runs.fork(42, 3, { message: "Try the other approach" });
+     */
+    fork: async (
+      runId: number,
+      step: number,
+      options: ForkRunOptions = {},
+    ): Promise<ForkResult> => {
+      const body: Record<string, unknown> = { step };
+      if (options.message !== undefined) body.message = options.message;
+      if (options.systemPrompt !== undefined) body.system_prompt = options.systemPrompt;
+      if (options.model !== undefined) body.model = options.model;
+      const res = await this.#request<{ run_id: number; subagent_id: number; data: Raw }>(
+        "POST",
+        `/api/v2/runs/${encodeURIComponent(String(runId))}/fork`,
+        { body },
+      );
+      return { runId: res.run_id, agentId: res.subagent_id, run: parseRun(res.data) };
+    },
+
     /** Cancel a run under way. */
     cancel: async (runId: number): Promise<void> => {
       await this.#request("POST", `/api/v2/runs/${runId}/cancel`);
@@ -921,6 +999,126 @@ export class NornsClient {
 
   // --- End agent records ---
 
+  // --- Tools ---
+
+  /**
+   * The tools a subagent in this account can call right now. `meta` says
+   * how many workers are connected and whether an LLM worker is available,
+   * which is what explains an empty list (worker tools exist only while
+   * their worker is connected).
+   *
+   *     const { tools, meta } = await client.listTools();
+   */
+  async listTools(): Promise<ToolList> {
+    const res = await this.#request<{ data: Raw[]; meta?: Raw }>("GET", "/api/v2/tools");
+    return { tools: (res.data ?? []).map(parseToolInfo), meta: res.meta ?? {} };
+  }
+
+  /**
+   * Per-tool health over a window: calls, failures, latency, result size
+   * and the tokens results add to context. `days` and `subagentId` are sent
+   * only when given; `days` in the result is the window the server used.
+   */
+  async toolsHealth(options: ToolsHealthOptions = {}): Promise<ToolsHealth> {
+    const query: Record<string, string | number> = {};
+    if (options.days !== undefined) query.days = options.days;
+    if (options.subagentId !== undefined) query.subagent_id = options.subagentId;
+    const res = await this.#request<{ data: ToolHealth[]; meta?: Raw }>(
+      "GET",
+      "/api/v2/tools/health",
+      { query },
+    );
+    const meta = res.meta ?? {};
+    return {
+      tools: res.data ?? [],
+      days: (meta.days as number | undefined) ?? null,
+      meta,
+    };
+  }
+
+  // --- Run webhooks: the server POSTs run events to your URL ---
+
+  /**
+   * Create a run webhook. `url` must be http(s). The server generates the
+   * signing secret (you cannot choose one, so none is sent) and returns it
+   * in this response only: store `secret` now, it is never shown again.
+   */
+  async createRunWebhook(url: string, options: CreateRunWebhookOptions = {}): Promise<RunWebhook> {
+    const body: Record<string, unknown> = { url };
+    if (options.events !== undefined) body.events = options.events;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/run_webhooks", { body });
+    return parseRunWebhook(res.data);
+  }
+
+  /** The run webhooks this key can see (without secrets). */
+  async listRunWebhooks(): Promise<RunWebhook[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/run_webhooks");
+    return res.data.map(parseRunWebhook);
+  }
+
+  /** One run webhook, without its secret. */
+  async getRunWebhook(id: number | string): Promise<RunWebhook> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/run_webhooks/${encodeURIComponent(String(id))}`,
+    );
+    return parseRunWebhook(res.data);
+  }
+
+  /**
+   * Change a run webhook. Only `url`, `events` and `enabled` can change;
+   * only the ones given are sent, so `enabled: false` disables it. The
+   * secret and the Agent are fixed.
+   */
+  async updateRunWebhook(
+    id: number | string,
+    changes: UpdateRunWebhookOptions = {},
+  ): Promise<RunWebhook> {
+    const body: Record<string, unknown> = {};
+    if (changes.url !== undefined) body.url = changes.url;
+    if (changes.events !== undefined) body.events = changes.events;
+    if (changes.enabled !== undefined) body.enabled = changes.enabled;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/run_webhooks/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseRunWebhook(res.data);
+  }
+
+  /** Delete a run webhook. */
+  async deleteRunWebhook(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/run_webhooks/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Deliver a sample `run.test` event to the webhook now and report what
+   * happened: `delivered`, `rejected` (the receiver answered non-2xx, with
+   * `httpStatus`) or `unreachable` (with `error`). The server answers the
+   * last two with HTTP 502, but that body is the result of the test, so it
+   * is returned, not thrown. A 502 without a result, 401, 404 and the rest
+   * throw as usual.
+   */
+  async testRunWebhook(id: number | string): Promise<RunWebhookTestResult> {
+    try {
+      const res = await this.#request<{ data: Raw }>(
+        "POST",
+        `/api/v2/run_webhooks/${encodeURIComponent(String(id))}/test`,
+      );
+      return parseRunWebhookTest(res.data);
+    } catch (err) {
+      if (err instanceof NornsApiError && err.status === 502) {
+        const data = (err.body as { data?: unknown } | null | undefined)?.data;
+        if (data && typeof data === "object" && "status" in data) {
+          return parseRunWebhookTest(data as Raw);
+        }
+      }
+      throw err;
+    }
+  }
+
   // --- Internals ---
 
   async #resolveAgentId(agent: AgentRef): Promise<number> {
@@ -947,21 +1145,22 @@ export class NornsClient {
     if (options.source !== undefined) body.source = options.source;
     if (options.inputPolicy !== undefined) body.input_policy = options.inputPolicy;
     if (options.originRunId !== undefined) body.origin_run_id = options.originRunId;
-    const path = `/api/v2/subagents/${agentId}/messages`;
     try {
-      const res = await this.#request<{ run_id: number }>("POST", path, {
-        body,
-        signal: options.signal,
-      });
+      const res = await this.#request<{ run_id: number }>(
+        "POST",
+        `/api/v2/subagents/${agentId}/messages`,
+        { body, signal: options.signal },
+      );
       return res.run_id;
     } catch (err) {
       // The origin run is in another Agent: send without it.
       if (body.origin_run_id !== undefined && originRefused(err)) {
         delete body.origin_run_id;
-        const res = await this.#request<{ run_id: number }>("POST", path, {
-          body,
-          signal: options.signal,
-        });
+        const res = await this.#request<{ run_id: number }>(
+          "POST",
+          `/api/v2/subagents/${agentId}/messages`,
+          { body, signal: options.signal },
+        );
         return res.run_id;
       }
       throw err;
@@ -2070,6 +2269,39 @@ export function parseAppAgent(a: Raw): AppAgent {
       dailyUsd: (caps.daily_usd as string | null) ?? null,
     },
     insertedAt: a.inserted_at as string,
+  };
+}
+
+function parseToolInfo(t: Raw): ToolInfo {
+  return {
+    name: t.name as string,
+    description: (t.description as string | null) ?? null,
+    inputSchema: (t.input_schema as Raw) ?? {},
+    source: (t.source as string | null) ?? null,
+    sideEffect: Boolean(t.side_effect),
+    pack: (t.pack as string | null) ?? null,
+    credentials: (t.credentials as string[]) ?? [],
+  };
+}
+
+function parseRunWebhook(w: Raw): RunWebhook {
+  return {
+    id: w.id as number,
+    url: w.url as string,
+    agentId: (w.agent_id as number | null) ?? null,
+    events: (w.events as string[]) ?? [],
+    enabled: Boolean(w.enabled),
+    ...(w.secret !== undefined ? { secret: w.secret as string } : {}),
+    insertedAt: w.inserted_at as string,
+    updatedAt: w.updated_at as string,
+  };
+}
+
+function parseRunWebhookTest(r: Raw): RunWebhookTestResult {
+  return {
+    status: r.status as string,
+    ...(r.http_status !== undefined ? { httpStatus: r.http_status as number } : {}),
+    ...(r.error !== undefined ? { error: r.error as string } : {}),
   };
 }
 

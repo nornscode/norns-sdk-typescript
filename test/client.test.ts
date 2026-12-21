@@ -1928,6 +1928,215 @@ describe("NornsClient serverless workers and stand-ins", () => {
   });
 });
 
+describe("run summary and fork", () => {
+  const runRow = {
+    id: 50,
+    subagent_id: 7,
+    status: "pending",
+    trigger_type: "fork",
+    input: {},
+    inserted_at: "2026-10-15T00:00:00Z",
+    updated_at: "2026-10-15T00:00:00Z",
+  };
+
+  it("gets a run's summary as the server sends it", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/runs/45/summary", [
+      { status: 200, body: { data: { steps: 3, tools: ["echo"] } } },
+    ]);
+    expect(await client.runs.summary(45)).toEqual({ steps: 3, tools: ["echo"] });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/runs/45/summary" });
+  });
+
+  it("forks a run, sending only the options given", async () => {
+    const { client, api } = makeClient();
+    const reply = {
+      status: 201,
+      body: { status: "accepted", run_id: 50, subagent_id: 8, data: runRow },
+    };
+    api.scripted.set("POST /api/v2/runs/45/fork", [reply, reply]);
+    const fork = await client.runs.fork(45, 2, {
+      message: "again",
+      systemPrompt: "Be brief",
+      model: "claude-x",
+    });
+    expect(fork).toMatchObject({ runId: 50, agentId: 8 });
+    expect(fork.run.id).toBe(50);
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/runs/45/fork" });
+    expect(api.requests.at(-1)?.body).toEqual({
+      step: 2,
+      message: "again",
+      system_prompt: "Be brief",
+      model: "claude-x",
+    });
+    await client.runs.fork(45, 0);
+    expect(api.requests.at(-1)?.body).toEqual({ step: 0 });
+  });
+
+  it("throws when the step is refused", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/runs/45/fork", [{ status: 422, body: { error: "bad step" } }]);
+    await expect(client.runs.fork(45, 99)).rejects.toMatchObject({ status: 422 });
+  });
+});
+
+describe("tools", () => {
+  it("lists tools and keeps meta", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/tools", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              name: "echo",
+              description: "Echo",
+              input_schema: { type: "object" },
+              source: "worker",
+              side_effect: true,
+              pack: null,
+              credentials: ["x"],
+            },
+          ],
+          meta: { workers: 1, llm_worker: false },
+        },
+      },
+      { status: 200, body: { data: [], meta: { workers: 0 } } },
+    ]);
+    const list = await client.listTools();
+    expect(list.tools[0]).toEqual({
+      name: "echo",
+      description: "Echo",
+      inputSchema: { type: "object" },
+      source: "worker",
+      sideEffect: true,
+      pack: null,
+      credentials: ["x"],
+    });
+    expect(list.meta).toEqual({ workers: 1, llm_worker: false });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/tools" });
+    expect(await client.listTools()).toEqual({ tools: [], meta: { workers: 0 } });
+  });
+
+  it("sends only the tools health params given", async () => {
+    const { client, api } = makeClient();
+    const body = { data: [{ name: "echo", calls: 4 }], meta: { days: 7 } };
+    api.scripted.set("GET /api/v2/tools/health", [
+      { status: 200, body },
+      { status: 200, body: { ...body, meta: { days: 30 } } },
+      { status: 200, body },
+    ]);
+    const health = await client.toolsHealth();
+    expect(health).toEqual({ tools: body.data, days: 7, meta: { days: 7 } });
+    expect(api.requests.at(-1)).toMatchObject({ path: "/api/v2/tools/health", query: "" });
+    expect((await client.toolsHealth({ days: 30, subagentId: 7 })).days).toBe(30);
+    expect(api.requests.at(-1)?.query).toBe("?days=30&subagent_id=7");
+    await client.toolsHealth({ days: 1 });
+    expect(api.requests.at(-1)?.query).toBe("?days=1");
+  });
+});
+
+describe("run webhooks", () => {
+  const hook = {
+    id: 5,
+    url: "https://example.com/hook",
+    agent_id: null,
+    events: ["run.completed"],
+    enabled: true,
+    inserted_at: "2026-10-15T00:00:00Z",
+    updated_at: "2026-10-15T00:00:00Z",
+  };
+
+  it("creates a webhook and returns the secret once, never sending one", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/run_webhooks", [
+      { status: 201, body: { data: { ...hook, secret: "whsec_x" } } },
+      { status: 201, body: { data: hook } },
+    ]);
+    const created = await client.createRunWebhook("https://example.com/hook", {
+      events: ["run.completed"],
+      enabled: false,
+      agent: "pls",
+    });
+    expect(created).toMatchObject({ id: 5, agentId: null, secret: "whsec_x" });
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/run_webhooks" });
+    expect(api.requests.at(-1)?.body).toEqual({
+      url: "https://example.com/hook",
+      events: ["run.completed"],
+      enabled: false,
+      agent: "pls",
+    });
+    const bare = await client.createRunWebhook("https://example.com/hook");
+    expect(api.requests.at(-1)?.body).toEqual({ url: "https://example.com/hook" });
+    expect("secret" in bare).toBe(false);
+  });
+
+  it("lists and gets webhooks", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/run_webhooks", [{ status: 200, body: { data: [hook] } }]);
+    api.scripted.set("GET /api/v2/run_webhooks/5", [{ status: 200, body: { data: hook } }]);
+    expect((await client.listRunWebhooks())[0]).toMatchObject({
+      id: 5,
+      url: "https://example.com/hook",
+      events: ["run.completed"],
+      enabled: true,
+      insertedAt: "2026-10-15T00:00:00Z",
+    });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/run_webhooks" });
+    expect((await client.getRunWebhook(5)).id).toBe(5);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/run_webhooks/5" });
+  });
+
+  it("updates only the fields given, including enabled=false", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/run_webhooks/5", [
+      { status: 200, body: { data: { ...hook, enabled: false } } },
+      { status: 200, body: { data: hook } },
+    ]);
+    const off = await client.updateRunWebhook(5, { enabled: false });
+    expect(off.enabled).toBe(false);
+    expect(api.requests.at(-1)).toMatchObject({ method: "PATCH", path: "/api/v2/run_webhooks/5" });
+    expect(api.requests.at(-1)?.body).toEqual({ enabled: false });
+    await client.updateRunWebhook(5, { url: "https://example.com/new", events: ["run.failed"] });
+    expect(api.requests.at(-1)?.body).toEqual({
+      url: "https://example.com/new",
+      events: ["run.failed"],
+    });
+  });
+
+  it("deletes a webhook (204)", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/run_webhooks/5", [{ status: 204, body: undefined }]);
+    expect(await client.deleteRunWebhook(5)).toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v2/run_webhooks/5" });
+  });
+
+  it("tests a webhook: a 502 with a result is returned, other errors throw", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/run_webhooks/5/test", [
+      { status: 200, body: { data: { status: "delivered" } } },
+      { status: 502, body: { data: { status: "rejected", http_status: 500 } } },
+      { status: 502, body: { data: { status: "unreachable", error: "econnrefused" } } },
+      { status: 502, body: "Bad Gateway" },
+      { status: 401, body: { error: "unauthorized" } },
+      { status: 404, body: { error: "not found" } },
+    ]);
+    expect(await client.testRunWebhook(5)).toEqual({ status: "delivered" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/run_webhooks/5/test",
+    });
+    expect(await client.testRunWebhook(5)).toEqual({ status: "rejected", httpStatus: 500 });
+    expect(await client.testRunWebhook(5)).toEqual({
+      status: "unreachable",
+      error: "econnrefused",
+    });
+    await expect(client.testRunWebhook(5)).rejects.toMatchObject({ status: 502 });
+    await expect(client.testRunWebhook(5)).rejects.toMatchObject({ status: 401 });
+    await expect(client.testRunWebhook(5)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
 describe("listEvents", () => {
   const event = {
     id: 9,
