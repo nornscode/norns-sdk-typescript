@@ -26,6 +26,10 @@ the new agent options.
   `restoreAgent()`, `getAgentDefinition()` and `listAgentVersions()`: the
   `/api/v2/agents` operations. `agents.list()`/`agents.get()` still read
   subagents.
+- `client.runs.summary()` and `runs.fork()`; `client.listTools()` and
+  `toolsHealth()`; `client.createRunWebhook()`, `listRunWebhooks()`,
+  `getRunWebhook()`, `updateRunWebhook()`, `deleteRunWebhook()` and
+  `testRunWebhook()`.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
 
 - `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.

@@ -338,3 +338,76 @@ export interface AgentDefinitionVersion {
   /** Only on `getAgentDefinition()`, not in the version list. */
   definition?: Record<string, unknown>;
 }
+
+// --- Run summary, fork, tools, run webhooks ---
+
+/** A fixed-size account of what a run did, as the server builds it (`GET /api/v2/runs/{id}/summary`). */
+export type RunSummary = Record<string, unknown>;
+
+/** What `runs.fork()` returns: the new run and the subagent it runs under. */
+export interface ForkResult {
+  runId: number;
+  /** The subagent the forked run runs under (a variant if a prompt or model was overridden). */
+  agentId: number;
+  run: Run;
+}
+
+/** A tool a subagent in this account can call right now. */
+export interface ToolInfo {
+  name: string;
+  description: string | null;
+  inputSchema: Record<string, unknown>;
+  /** Where the tool runs, e.g. `"builtin"` or `"worker"`. */
+  source: string | null;
+  sideEffect: boolean;
+  pack: string | null;
+  credentials: string[];
+}
+
+/** What `listTools()` returns: the tools and `meta`, which explains an empty list. */
+export interface ToolList {
+  tools: ToolInfo[];
+  /** Workers connected and whether an LLM worker is available, as the server reports. */
+  meta: Record<string, unknown>;
+}
+
+/** One tool's health over a window. */
+export interface ToolHealth {
+  /** The server's row as is (calls, failures, latency, result size, context tokens). */
+  [key: string]: unknown;
+}
+
+/** What `toolsHealth()` returns: the rows and the window the server used. */
+export interface ToolsHealth {
+  tools: ToolHealth[];
+  /** The window in days the server actually used (it defaults to 7 and caps at 90). */
+  days: number | null;
+  meta: Record<string, unknown>;
+}
+
+/** An event a run webhook can subscribe to. */
+export type RunWebhookEvent = "run.waiting" | "run.completed" | "run.failed" | "run.superseded";
+
+/** A run webhook: the server POSTs run events to `url`. */
+export interface RunWebhook {
+  id: number;
+  url: string;
+  /** The Agent it hears; null hears every Agent. */
+  agentId: number | null;
+  events: string[];
+  enabled: boolean;
+  /** The signing secret. Only on the `createRunWebhook()` response, never again. */
+  secret?: string;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+/** What `testRunWebhook()` reports about the sample delivery. */
+export interface RunWebhookTestResult {
+  /** `"delivered"`, `"rejected"` (the receiver answered non-2xx) or `"unreachable"`. */
+  status: "delivered" | "rejected" | "unreachable" | (string & {});
+  /** The receiver's status, when `rejected`. */
+  httpStatus?: number;
+  /** What went wrong, when `unreachable`. */
+  error?: string;
+}
