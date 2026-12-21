@@ -22,6 +22,10 @@ the new agent options.
 - `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
 
+- `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.
+- `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
+  `decideMilestone()`: goals for subagents.
+
 ### Changed
 - Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a
   superseded run to the run that answers; `result.isSuperseded` is an

@@ -185,6 +185,21 @@ await client.spend("pls");                        // this hour's and today's spe
 
 `define` pushes the whole definition as the Agent's next version and archives subagents an earlier push declared and this one leaves out. A worker does the same on start with `new NornsWorker({ agents, definition: { agent: "pls", channels } })`. Over a spend cap, the run fails with `budget_exceeded` and the Agent pauses until the hour or day ends. Setting caps needs a key over every Agent.
 
+### Grants and goals
+
+```ts
+await client.grant("pls", "other-agent", "support");  // let other-agent ask pls at its "support" door
+await client.listGrants("pls");                       // { doors, incoming, outgoing }
+await client.revokeGrant("pls", grantId);
+
+const goal = await client.createGoal("pls", { subagent: "growth-daily", title: "Reach 1,000", target: "1,000 followers" });
+await client.listGoals("pls", { status: "active" });
+await client.getGoal("pls", goal.id);                 // with spend and recent changes
+await client.updateGoal("pls", goal.id, { status: "paused" });
+await client.goalEntries("pls", goal.id, { kind: "metric", limit: 20 });
+await client.decideMilestone("pls", goal.id, milestoneId, true);
+```
+
 ## Tools
 
 `tool()` takes a [Zod](https://zod.dev) schema for `input`. The JSON Schema the model sees is derived from it, `execute` receives the parsed, typed object, and a call that fails validation is reported back to the model as an error rather than reaching your code.

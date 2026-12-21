@@ -123,6 +123,101 @@ export interface AgentSpend {
   paused: boolean;
 }
 
+/** A grant: one Agent may ask another at one of its doors. */
+export interface Grant {
+  id: number;
+  /** The Agent that may ask. */
+  from: AgentSummary | null;
+  /** The Agent that is asked. */
+  to: AgentSummary | null;
+  door: string;
+  createdBy: string | null;
+  expiresAt: string | null;
+  insertedAt: string;
+}
+
+export interface AgentSummary {
+  id: number;
+  slug: string;
+  name: string;
+}
+
+/** What `client.listGrants()` returns. */
+export interface Grants {
+  /** The Agent's declared doors. */
+  doors: unknown[];
+  /** Who may ask it. */
+  incoming: Grant[];
+  /** Whom it may ask. */
+  outgoing: Grant[];
+}
+
+export type GoalStatus = "active" | "paused" | "done" | "abandoned" | "missed";
+
+/** A metric a goal tracks. `value` is the latest reading. */
+export interface GoalMetric {
+  name: string;
+  unit: string | null;
+  target: number | null;
+  direction: "up" | "down";
+  value: number | null;
+}
+
+export interface Milestone {
+  id: number;
+  title: string;
+  status: string;
+  check: string | null;
+  dueAt: string | null;
+  completedAt: string | null;
+  evidence: string | null;
+  needsApproval: boolean;
+  checkResult: unknown;
+}
+
+/** One line of a goal's log: a note, metric reading, milestone or status change. */
+export interface GoalEntry {
+  kind: string;
+  at: string;
+  data: Record<string, unknown>;
+  runId: number | null;
+  by: unknown;
+}
+
+export interface Goal {
+  id: number;
+  agentId: number;
+  subagentId: number;
+  title: string;
+  target: string;
+  doneWhen: string[];
+  status: GoalStatus;
+  statusNote: string | null;
+  noteVersion: number;
+  startedAt: string | null;
+  deadline: string | null;
+  daysLeft: number | null;
+  freshRuns: boolean;
+  metric: GoalMetric | null;
+  /** Subagent that grades each milestone's evidence, if one is set. */
+  checked: boolean;
+  reviewCron: string | null;
+  budget: { usd: number; spentUsd: number | null } | null;
+  milestones: Milestone[];
+  createdBy: string | null;
+  publicPath: string | null;
+  publicTools: string[];
+  finishedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on a goal read in full (`getGoal`, `createGoal`, ...). */
+  spentUsd: string | null;
+  runs: number | null;
+  report: GoalEntry | null;
+  metricSeries: unknown[];
+  recentChanges: GoalEntry[];
+}
+
 export interface Conversation {
   id: number;
   agentId: number;
