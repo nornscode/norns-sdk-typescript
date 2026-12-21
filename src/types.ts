@@ -289,6 +289,23 @@ export type StreamEvent =
 
 export const TERMINAL_EVENTS: ReadonlySet<string> = new Set(["completed", "error", "superseded"]);
 
+/** Live state of a subagent's process (`GET /api/v2/subagents/{id}/status`). */
+export interface AgentStatus {
+  /**
+   * `"stopped"` when no process is running; otherwise the process state, such
+   * as `"idle"`, `"debouncing"`, `"running"`, `"awaiting_llm"`,
+   * `"awaiting_tools"`, `"waiting"` or `"waiting_timer"`.
+   */
+  status: string;
+  agentId: number;
+  /** The fields below are only present while the process is running. */
+  conversationId?: number | null;
+  conversationKey?: string | null;
+  runId?: number | null;
+  step?: number;
+  messageCount?: number;
+}
+
 // --- Agent records: /api/v2/agents ---
 
 /** An Agent as `/api/v2/agents` lists it: an `AppAgent` and how it is served. */

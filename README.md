@@ -131,6 +131,12 @@ await client.sendMessage("support-bot", "And the tracking number?", {
 const run = await client.runs.get(42);
 const events = await client.runs.events(42);
 
+// Archive, restore and inspect a subagent (by id or name)
+await client.agents.delete("support-bot", { force: true });
+await client.agents.restore("support-bot");
+const { status } = await client.agents.status("support-bot"); // "stopped" when not running
+const runs = await client.agents.runs("support-bot");
+
 // Stream events as they happen
 for await (const event of client.stream("support-bot", "Research quantum computing")) {
   if (event.type === "tool_call") console.log("calling", event.data.name);

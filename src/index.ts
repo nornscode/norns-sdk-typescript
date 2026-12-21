@@ -82,6 +82,7 @@ export type {
   AgentRecord,
   AgentRecordDetail,
   AgentSpend,
+  AgentStatus,
   AgentSummary,
   AppAgent,
   Conversation,

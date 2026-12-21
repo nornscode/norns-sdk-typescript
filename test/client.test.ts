@@ -614,6 +614,130 @@ describe("new core features", () => {
   });
 });
 
+describe("agents: delete, restore, status, runs", () => {
+  it("delete sends no query by default and accepts a 204", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/subagents/7", [{ status: 204, body: undefined }]);
+    await expect(client.agents.delete(7)).resolves.toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/subagents/7",
+      query: "",
+    });
+  });
+
+  it("delete sends force=true, resolving a name", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/subagents/7", [{ status: 204, body: undefined }]);
+    await client.agents.delete("support-bot", { force: true });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/subagents/7",
+      query: "?force=true",
+    });
+  });
+
+  it("delete omits force when false and raises NornsApiError on 409", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/subagents/7", [
+      { status: 409, body: { error: "subagent has an active run" } },
+    ]);
+    await expect(client.agents.delete(7, { force: false })).rejects.toMatchObject({
+      constructor: NornsApiError,
+      status: 409,
+    });
+    expect(api.requests.at(-1)?.query).toBe("");
+  });
+
+  it("restore posts and parses the subagent; 409 raises", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/subagents/7/restore", [
+      { status: 200, body: { data: bot } },
+      { status: 409, body: { error: "a live subagent now has this name" } },
+    ]);
+    const restored = await client.agents.restore(7);
+    expect(restored).toMatchObject({ id: 7, name: "support-bot" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/subagents/7/restore",
+    });
+    await expect(client.agents.restore(7)).rejects.toBeInstanceOf(NornsApiError);
+  });
+
+  it("status reports a stopped subagent", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/subagents/7/status", [
+      { status: 200, body: { data: { status: "stopped", subagent_id: 7 } } },
+    ]);
+    expect(await client.agents.status("support-bot")).toEqual({
+      status: "stopped",
+      agentId: 7,
+      conversationId: undefined,
+      conversationKey: undefined,
+      runId: undefined,
+      step: undefined,
+      messageCount: undefined,
+    });
+  });
+
+  it("status parses a running process state", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/subagents/7/status", [
+      {
+        status: 200,
+        body: {
+          data: {
+            subagent_id: 7,
+            conversation_id: 3,
+            conversation_key: "slack:U1",
+            run_id: 42,
+            status: "awaiting_llm",
+            step: 2,
+            message_count: 5,
+          },
+        },
+      },
+    ]);
+    expect(await client.agents.status(7)).toEqual({
+      status: "awaiting_llm",
+      agentId: 7,
+      conversationId: 3,
+      conversationKey: "slack:U1",
+      runId: 42,
+      step: 2,
+      messageCount: 5,
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/subagents/7/status",
+    });
+  });
+
+  it("runs parses each run and sends no query", async () => {
+    const { client, api } = makeClient();
+    const raw = (id: number) => ({
+      id,
+      subagent_id: 7,
+      status: "completed",
+      trigger_type: "message",
+      output: `out${id}`,
+      inserted_at: "a",
+      updated_at: "b",
+    });
+    api.scripted.set("GET /api/v2/subagents/7/runs", [
+      { status: 200, body: { data: [raw(1), raw(2)] } },
+    ]);
+    const runs = await client.agents.runs(7);
+    expect(runs.map((r) => r.id)).toEqual([1, 2]);
+    expect(runs[0]).toMatchObject({ agentId: 7, status: "completed", output: "out1" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/subagents/7/runs",
+      query: "",
+    });
+  });
+});
+
 describe("NornsClient agent records", () => {
   const record = {
     id: 3,

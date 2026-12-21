@@ -15,6 +15,7 @@ import {
   type AgentRecord,
   type AgentRecordDetail,
   type AgentSpend,
+  type AgentStatus,
   type AppAgent,
   type Conversation,
   type Goal,
@@ -308,6 +309,50 @@ export class NornsClient {
         },
       );
       return parseAgent(res.data);
+    },
+
+    /**
+     * Archive a subagent ("agents" here are subagents). Throws `NornsApiError`
+     * (409) if it has an active run, unless `force` is true.
+     */
+    delete: async (agent: AgentRef, options: { force?: boolean } = {}): Promise<void> => {
+      const agentId = await this.#resolveAgentId(agent);
+      await this.#request("DELETE", `/api/v2/subagents/${encodeURIComponent(String(agentId))}`, {
+        query: options.force ? { force: "true" } : undefined,
+      });
+    },
+
+    /**
+     * Bring an archived subagent back. Throws `NornsApiError` (409) if a live
+     * subagent now has its name, or its Agent is archived.
+     */
+    restore: async (agent: AgentRef): Promise<AgentInfo> => {
+      const agentId = await this.#resolveAgentId(agent);
+      const res = await this.#request<{ data: Record<string, unknown> }>(
+        "POST",
+        `/api/v2/subagents/${encodeURIComponent(String(agentId))}/restore`,
+      );
+      return parseAgent(res.data);
+    },
+
+    /** The live process state of a subagent; `status` is `"stopped"` when none is running. */
+    status: async (agent: AgentRef): Promise<AgentStatus> => {
+      const agentId = await this.#resolveAgentId(agent);
+      const res = await this.#request<{ data: Record<string, unknown> }>(
+        "GET",
+        `/api/v2/subagents/${encodeURIComponent(String(agentId))}/status`,
+      );
+      return parseAgentStatus(res.data);
+    },
+
+    /** Every run of a subagent. The server takes no filters or paging here. */
+    runs: async (agent: AgentRef): Promise<Run[]> => {
+      const agentId = await this.#resolveAgentId(agent);
+      const res = await this.#request<{ data: Record<string, unknown>[] }>(
+        "GET",
+        `/api/v2/subagents/${encodeURIComponent(String(agentId))}/runs`,
+      );
+      return res.data.map(parseRun);
     },
   };
 
@@ -1318,6 +1363,18 @@ function originRefused(err: unknown): boolean {
   if (!(err instanceof NornsApiError) || err.status !== 422) return false;
   const body = err.body as { error?: unknown } | undefined;
   return typeof body?.error === "object" && body.error !== null && "origin_run_id" in body.error;
+}
+
+export function parseAgentStatus(r: Raw): AgentStatus {
+  return {
+    status: r.status as string,
+    agentId: (r.subagent_id ?? 0) as number,
+    conversationId: r.conversation_id as number | null | undefined,
+    conversationKey: r.conversation_key as string | null | undefined,
+    runId: r.run_id as number | null | undefined,
+    step: r.step as number | undefined,
+    messageCount: r.message_count as number | undefined,
+  };
 }
 
 // --- Parsers: agent records ---
