@@ -13,6 +13,12 @@ the new agent options.
   present; `null` or `""` means any agent), `deleteConnection()`,
   `listConnectionMessages()`, `createConnectionRoute()` and
   `deleteConnectionRoute()`.
+- `client.createOAuthProvider()`, `listOAuthProviders()`, `getOAuthProvider()`,
+  `updateOAuthProvider()` (`userinfoUrl` is sent only when the key is present;
+  `null` clears it), `deleteOAuthProvider()`, `listOAuthGrants()`,
+  `deleteOAuthGrant()`, `createCredential()`, `listCredentials()`,
+  `getCredential()`, `updateCredential()` and `deleteCredential()`. Secrets are
+  write-only; responses carry `clientSecretSet` / `secretSet`.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.

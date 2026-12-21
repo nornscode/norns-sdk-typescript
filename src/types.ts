@@ -462,3 +462,116 @@ export interface CreateConnectionRouteOptions {
   match?: RouteMatch;
   conversation?: RouteConversation;
 }
+
+export interface OAuthProvider {
+  id: number;
+  name: string;
+  preset: string | null;
+  agentId: number | null;
+  authorizeUrl: string;
+  tokenUrl: string;
+  userinfoUrl: string | null;
+  clientId: string;
+  /** Whether a client secret is stored; the secret itself is never returned. */
+  clientSecretSet: boolean;
+  scopes: string[];
+  authParams: Record<string, string>;
+  redirectUri: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface OAuthGrant {
+  id: number;
+  /** The OAuth app's name. */
+  provider: string;
+  /** The Agent's slug. */
+  agent: string;
+  agentId: number;
+  personId: string | null;
+  personName: string | null;
+  identity: unknown;
+  scopes: string[];
+  status: string;
+  statusDetail: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOAuthProviderOptions {
+  /** Lowercase letters, digits, `-` and `_`; defaults to `preset` on the server. */
+  name?: string;
+  /** A built-in service; fills in the URLs and scopes left out. */
+  preset?: string;
+  authorizeUrl?: string;
+  tokenUrl?: string;
+  userinfoUrl?: string;
+  clientId?: string;
+  /** Write-only: never returned, only `clientSecretSet`. */
+  clientSecret?: string;
+  scopes?: string[];
+  /** Extra authorize-URL parameters. */
+  authParams?: Record<string, string>;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the app. */
+  agent?: number | string;
+}
+
+export interface UpdateOAuthProviderOptions {
+  name?: string;
+  authorizeUrl?: string;
+  tokenUrl?: string;
+  /**
+   * The one optional URL. Sent only when the key is present: a URL sets it,
+   * `null` clears it. Leave the key out to change nothing.
+   */
+  userinfoUrl?: string | null;
+  clientId?: string;
+  /** Write-only: rotates the stored secret. */
+  clientSecret?: string;
+  /** To clear, send `[]`. */
+  scopes?: string[];
+  /** To clear, send `{}`. */
+  authParams?: Record<string, string>;
+}
+
+export interface Credential {
+  id: number;
+  name: string;
+  /** `"secret"` or `"github_app"`. */
+  kind: string;
+  agentId: number | null;
+  /** The only hosts the secret is ever sent to. */
+  hosts: string[];
+  /** The OAuth app whose token is used instead of a stored secret. */
+  oauthProvider: string | null;
+  /** Whether a secret is stored; the secret itself is never returned. */
+  secretSet: boolean;
+  lastUsedAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCredentialOptions {
+  /** Lowercase letters, digits, `-` and `_`. */
+  name: string;
+  hosts?: string[];
+  /** An OAuth app's name: use the caller's own token instead of a stored secret. */
+  oauthProvider?: string;
+  /** `"secret"` (the default) or `"github_app"`. */
+  kind?: string;
+  /** A `github_app`'s id. */
+  appId?: string;
+  /** Write-only: never returned, only `secretSet`. */
+  secret?: string;
+  /** Agent id or slug. A key over every Agent may leave it out: any Agent may then use the credential. */
+  agent?: number | string;
+}
+
+export interface UpdateCredentialOptions {
+  hosts?: string[];
+  appId?: string;
+  /** Write-only: rotates the stored secret. */
+  secret?: string;
+}

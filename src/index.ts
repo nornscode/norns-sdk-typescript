@@ -94,6 +94,9 @@ export type {
   Conversation,
   CreateConnectionOptions,
   CreateConnectionRouteOptions,
+  CreateCredentialOptions,
+  CreateOAuthProviderOptions,
+  Credential,
   Goal,
   GoalEntry,
   GoalMetric,
@@ -102,6 +105,8 @@ export type {
   Grants,
   MessageResult,
   Milestone,
+  OAuthGrant,
+  OAuthProvider,
   Outcome,
   RestoredAgent,
   RouteConversation,
@@ -112,6 +117,8 @@ export type {
   SpendWindow,
   StreamEvent,
   UpdateConnectionOptions,
+  UpdateCredentialOptions,
+  UpdateOAuthProviderOptions,
   WaitingFor,
 } from "./types.js";
 export {

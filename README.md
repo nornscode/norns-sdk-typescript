@@ -220,6 +220,26 @@ await client.deleteConnectionRoute(c.id, r.id);
 await client.deleteConnection(c.id);
 ```
 
+### OAuth apps and credentials
+
+Secrets (`clientSecret`, `secret`) are write-only: responses carry only `clientSecretSet` / `secretSet`.
+
+```ts
+const p = await client.createOAuthProvider({ preset: "github", clientId, clientSecret });
+await client.listOAuthProviders();
+await client.getOAuthProvider(p.id);
+await client.updateOAuthProvider(p.id, { userinfoUrl: null });   // null clears it; leave the key out to keep it
+await client.listOAuthGrants();
+await client.deleteOAuthGrant(grantId);                          // revoke
+await client.deleteOAuthProvider(p.id);
+
+const c = await client.createCredential({ name: "stripe", hosts: ["api.stripe.com"], secret });
+await client.listCredentials();
+await client.getCredential(c.id);
+await client.updateCredential(c.id, { secret: newSecret });      // rotate; nothing can be cleared
+await client.deleteCredential(c.id);
+```
+
 ### Grants and goals
 
 ```ts

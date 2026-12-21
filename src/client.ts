@@ -18,8 +18,15 @@ import type {
   Connector,
   CreateConnectionOptions,
   CreateConnectionRouteOptions,
+  CreateCredentialOptions,
+  CreateOAuthProviderOptions,
+  Credential,
+  OAuthGrant,
+  OAuthProvider,
   RouteMatch,
   UpdateConnectionOptions,
+  UpdateCredentialOptions,
+  UpdateOAuthProviderOptions,
 } from "./types.js";
 import {
   type AgentDefinitionVersion,
@@ -1157,6 +1164,147 @@ export class NornsClient {
   }
 
   // --- End connectors and connections ---
+
+  // --- OAuth providers, grants and credentials ---
+
+  /**
+   * Register an OAuth app. Only the options given are sent; the server
+   * validates them. `clientSecret` is write-only: responses carry only
+   * `clientSecretSet`.
+   */
+  async createOAuthProvider(options: CreateOAuthProviderOptions = {}): Promise<OAuthProvider> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.preset !== undefined) body.preset = options.preset;
+    if (options.authorizeUrl !== undefined) body.authorize_url = options.authorizeUrl;
+    if (options.tokenUrl !== undefined) body.token_url = options.tokenUrl;
+    if (options.userinfoUrl !== undefined) body.userinfo_url = options.userinfoUrl;
+    if (options.clientId !== undefined) body.client_id = options.clientId;
+    if (options.clientSecret !== undefined) body.client_secret = options.clientSecret;
+    if (options.scopes !== undefined) body.scopes = options.scopes;
+    if (options.authParams !== undefined) body.auth_params = options.authParams;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/oauth/providers", { body });
+    return parseOAuthProvider(res.data);
+  }
+
+  /** The OAuth apps this key can see. The server takes no filters. */
+  async listOAuthProviders(): Promise<OAuthProvider[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/oauth/providers");
+    return res.data.map(parseOAuthProvider);
+  }
+
+  /** One OAuth app. The secret is never returned, only `clientSecretSet`. */
+  async getOAuthProvider(id: number | string): Promise<OAuthProvider> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`,
+    );
+    return parseOAuthProvider(res.data);
+  }
+
+  /**
+   * Change an OAuth app. Only the options given are sent. `userinfoUrl` is
+   * sent whenever the key is present, even as `null`, which clears it (a
+   * preset's own value is filled in again); leaving it out changes nothing.
+   * The preset and the agent cannot be changed.
+   */
+  async updateOAuthProvider(
+    id: number | string,
+    options: UpdateOAuthProviderOptions,
+  ): Promise<OAuthProvider> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.authorizeUrl !== undefined) body.authorize_url = options.authorizeUrl;
+    if (options.tokenUrl !== undefined) body.token_url = options.tokenUrl;
+    if ("userinfoUrl" in options) body.userinfo_url = options.userinfoUrl;
+    if (options.clientId !== undefined) body.client_id = options.clientId;
+    if (options.clientSecret !== undefined) body.client_secret = options.clientSecret;
+    if (options.scopes !== undefined) body.scopes = options.scopes;
+    if (options.authParams !== undefined) body.auth_params = options.authParams;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseOAuthProvider(res.data);
+  }
+
+  /** Delete an OAuth app. */
+  async deleteOAuthProvider(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/oauth/providers/${encodeURIComponent(String(id))}`);
+  }
+
+  /** The grants people made with this key's OAuth apps. The server takes no filters. */
+  async listOAuthGrants(): Promise<OAuthGrant[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/oauth/grants");
+    return res.data.map(parseOAuthGrant);
+  }
+
+  /** Revoke a grant. */
+  async deleteOAuthGrant(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/oauth/grants/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Create a credential: a secret tools use through the gateway without
+   * seeing it. Only the options given are sent; the server validates them.
+   * `secret` is write-only: responses carry only `secretSet`.
+   */
+  async createCredential(options: CreateCredentialOptions): Promise<Credential> {
+    const body: Raw = { name: options.name };
+    if (options.hosts !== undefined) body.hosts = options.hosts;
+    if (options.oauthProvider !== undefined) body.oauth_provider = options.oauthProvider;
+    if (options.kind !== undefined) body.kind = options.kind;
+    if (options.appId !== undefined) body.app_id = options.appId;
+    if (options.secret !== undefined) body.secret = options.secret;
+    if (options.agent !== undefined) body.agent = options.agent;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/credentials", { body });
+    return parseCredential(res.data);
+  }
+
+  /** The credentials this key can see, without their secrets. The server takes no filters. */
+  async listCredentials(): Promise<Credential[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/credentials");
+    return res.data.map(parseCredential);
+  }
+
+  /** One credential. The secret is never returned, only `secretSet`. */
+  async getCredential(id: number | string): Promise<Credential> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/credentials/${encodeURIComponent(String(id))}`,
+    );
+    return parseCredential(res.data);
+  }
+
+  /**
+   * Change a credential's `hosts` or `appId`, or rotate its `secret`. Only
+   * the options given are sent. Nothing can be cleared: the server keeps the
+   * stored `appId` when it is null or empty, and `hosts` must stay non-empty.
+   */
+  async updateCredential(
+    id: number | string,
+    options: UpdateCredentialOptions,
+  ): Promise<Credential> {
+    const body: Raw = {};
+    if (options.hosts !== undefined) body.hosts = options.hosts;
+    if (options.appId !== undefined) body.app_id = options.appId;
+    if (options.secret !== undefined) body.secret = options.secret;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/credentials/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseCredential(res.data);
+  }
+
+  /** Delete a credential; every stand-in for it stops working. */
+  async deleteCredential(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/credentials/${encodeURIComponent(String(id))}`);
+  }
+
+  // --- End OAuth providers, grants and credentials ---
 }
 
 // --- Helpers ---
@@ -1605,4 +1753,57 @@ function cleanRouteMatch(match: RouteMatch): Raw {
   if (match.chats !== undefined) out.chats = match.chats;
   if (match.senders !== undefined) out.senders = match.senders;
   return out;
+}
+
+function parseOAuthProvider(p: Raw): OAuthProvider {
+  return {
+    id: p.id as number,
+    name: p.name as string,
+    preset: (p.preset as string | null) ?? null,
+    agentId: (p.agent_id as number | null) ?? null,
+    authorizeUrl: p.authorize_url as string,
+    tokenUrl: p.token_url as string,
+    userinfoUrl: (p.userinfo_url as string | null) ?? null,
+    clientId: p.client_id as string,
+    clientSecretSet: (p.client_secret_set as boolean) ?? false,
+    scopes: (p.scopes as string[]) ?? [],
+    authParams: (p.auth_params as Record<string, string>) ?? {},
+    redirectUri: (p.redirect_uri as string | null) ?? null,
+    insertedAt: p.inserted_at as string,
+    updatedAt: p.updated_at as string,
+  };
+}
+
+function parseOAuthGrant(g: Raw): OAuthGrant {
+  return {
+    id: g.id as number,
+    provider: g.provider as string,
+    agent: g.agent as string,
+    agentId: g.agent_id as number,
+    personId: (g.person_id as string | null) ?? null,
+    personName: (g.person_name as string | null) ?? null,
+    identity: g.identity ?? null,
+    scopes: (g.scopes as string[]) ?? [],
+    status: g.status as string,
+    statusDetail: (g.status_detail as string | null) ?? null,
+    expiresAt: (g.expires_at as string | null) ?? null,
+    lastUsedAt: (g.last_used_at as string | null) ?? null,
+    insertedAt: g.inserted_at as string,
+    updatedAt: g.updated_at as string,
+  };
+}
+
+function parseCredential(c: Raw): Credential {
+  return {
+    id: c.id as number,
+    name: c.name as string,
+    kind: c.kind as string,
+    agentId: (c.agent_id as number | null) ?? null,
+    hosts: (c.hosts as string[]) ?? [],
+    oauthProvider: (c.oauth_provider as string | null) ?? null,
+    secretSet: (c.secret_set as boolean) ?? false,
+    lastUsedAt: (c.last_used_at as string | null) ?? null,
+    insertedAt: c.inserted_at as string,
+    updatedAt: c.updated_at as string,
+  };
 }

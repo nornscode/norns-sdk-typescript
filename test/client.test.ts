@@ -1108,3 +1108,226 @@ describe("connectors and connections", () => {
     });
   });
 });
+
+describe("OAuth providers, grants and credentials", () => {
+  const provider = {
+    id: 3,
+    name: "github",
+    preset: "github",
+    agent_id: null,
+    authorize_url: "https://a",
+    token_url: "https://t",
+    userinfo_url: null,
+    client_id: "cid",
+    client_secret_set: true,
+    scopes: ["repo"],
+    auth_params: { x: "y" },
+    redirect_uri: "https://r",
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+  const credential = {
+    id: 5,
+    name: "gh",
+    kind: "secret",
+    agent_id: 1,
+    hosts: ["api.github.com"],
+    oauth_provider: null,
+    secret_set: true,
+    last_used_at: null,
+    inserted_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+
+  it("creates an OAuth provider with every option", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/oauth/providers", [{ status: 201, body: { data: provider } }]);
+    const p = await client.createOAuthProvider({
+      name: "github",
+      preset: "github",
+      authorizeUrl: "https://a",
+      tokenUrl: "https://t",
+      userinfoUrl: "https://u",
+      clientId: "cid",
+      clientSecret: "s3",
+      scopes: ["repo"],
+      authParams: { x: "y" },
+      agent: "pls",
+    });
+    expect(p).toMatchObject({
+      id: 3,
+      clientSecretSet: true,
+      authParams: { x: "y" },
+      redirectUri: "https://r",
+      userinfoUrl: null,
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/oauth/providers",
+      body: {
+        name: "github",
+        preset: "github",
+        authorize_url: "https://a",
+        token_url: "https://t",
+        userinfo_url: "https://u",
+        client_id: "cid",
+        client_secret: "s3",
+        scopes: ["repo"],
+        auth_params: { x: "y" },
+        agent: "pls",
+      },
+    });
+  });
+
+  it("sends only the OAuth provider options given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/oauth/providers", [{ status: 201, body: { data: provider } }]);
+    await client.createOAuthProvider({ preset: "github", clientId: "cid" });
+    expect(api.requests.at(-1)?.body).toEqual({ preset: "github", client_id: "cid" });
+  });
+
+  it("lists, gets and deletes OAuth providers", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/oauth/providers", [{ status: 200, body: { data: [provider] } }]);
+    api.scripted.set("GET /api/v2/oauth/providers/3", [{ status: 200, body: { data: provider } }]);
+    api.scripted.set("DELETE /api/v2/oauth/providers/3", [{ status: 204, body: undefined }]);
+    expect(await client.listOAuthProviders()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/oauth/providers" });
+    expect(await client.getOAuthProvider("3")).toMatchObject({ name: "github" });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/oauth/providers/3");
+    await client.deleteOAuthProvider(3);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/oauth/providers/3",
+    });
+  });
+
+  it("updates an OAuth provider, keeping userinfoUrl null distinct from omitted", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/oauth/providers/3", [
+      { status: 200, body: { data: provider } },
+      { status: 200, body: { data: provider } },
+      { status: 200, body: { data: provider } },
+    ]);
+    await client.updateOAuthProvider(3, { clientId: "new", clientSecret: "s4", scopes: [] });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/oauth/providers/3",
+      body: { client_id: "new", client_secret: "s4", scopes: [] },
+    });
+    expect(api.requests.at(-1)?.body).not.toHaveProperty("userinfo_url");
+    await client.updateOAuthProvider(3, { userinfoUrl: null });
+    expect(api.requests.at(-1)?.body).toEqual({ userinfo_url: null });
+    await client.updateOAuthProvider(3, { userinfoUrl: "https://u", name: "n", authParams: {} });
+    expect(api.requests.at(-1)?.body).toEqual({
+      userinfo_url: "https://u",
+      name: "n",
+      auth_params: {},
+    });
+  });
+
+  it("lists and revokes OAuth grants", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/oauth/grants", [
+      {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: 8,
+              provider: "github",
+              agent: "pls",
+              agent_id: 1,
+              person_id: "p1",
+              person_name: "Pat",
+              identity: { login: "pat" },
+              scopes: ["repo"],
+              status: "active",
+              status_detail: null,
+              expires_at: null,
+              last_used_at: null,
+              inserted_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        },
+      },
+    ]);
+    api.scripted.set("DELETE /api/v2/oauth/grants/8", [{ status: 204, body: undefined }]);
+    const grants = await client.listOAuthGrants();
+    expect(grants[0]).toMatchObject({
+      id: 8,
+      provider: "github",
+      agentId: 1,
+      personName: "Pat",
+      status: "active",
+    });
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/oauth/grants" });
+    await client.deleteOAuthGrant(8);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/oauth/grants/8",
+    });
+  });
+
+  it("creates a credential, sending only what is given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/credentials", [
+      { status: 201, body: { data: credential } },
+      { status: 201, body: { data: credential } },
+    ]);
+    const c = await client.createCredential({
+      name: "gh",
+      hosts: ["api.github.com"],
+      oauthProvider: "github",
+      kind: "github_app",
+      appId: "42",
+      secret: "pem",
+      agent: 1,
+    });
+    expect(c).toMatchObject({ id: 5, secretSet: true, hosts: ["api.github.com"], agentId: 1 });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/credentials",
+      body: {
+        name: "gh",
+        hosts: ["api.github.com"],
+        oauth_provider: "github",
+        kind: "github_app",
+        app_id: "42",
+        secret: "pem",
+        agent: 1,
+      },
+    });
+    await client.createCredential({ name: "gh", secret: "x" });
+    expect(api.requests.at(-1)?.body).toEqual({ name: "gh", secret: "x" });
+  });
+
+  it("lists, gets, updates and deletes credentials", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/credentials", [{ status: 200, body: { data: [credential] } }]);
+    api.scripted.set("GET /api/v2/credentials/5", [{ status: 200, body: { data: credential } }]);
+    api.scripted.set("PATCH /api/v2/credentials/5", [
+      { status: 200, body: { data: credential } },
+      { status: 200, body: { data: credential } },
+    ]);
+    api.scripted.set("DELETE /api/v2/credentials/5", [{ status: 204, body: undefined }]);
+    expect(await client.listCredentials()).toHaveLength(1);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/credentials" });
+    expect(await client.getCredential(5)).toMatchObject({ name: "gh", kind: "secret" });
+    expect(api.requests.at(-1)?.path).toBe("/api/v2/credentials/5");
+    await client.updateCredential(5, { secret: "rot" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/credentials/5",
+      body: { secret: "rot" },
+    });
+    await client.updateCredential(5, { hosts: ["a.com"], appId: "7" });
+    expect(api.requests.at(-1)?.body).toEqual({ hosts: ["a.com"], app_id: "7" });
+    await client.deleteCredential(5);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/credentials/5",
+    });
+  });
+});
