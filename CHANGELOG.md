@@ -19,6 +19,14 @@ the new agent options.
   `deleteOAuthGrant()`, `createCredential()`, `listCredentials()`,
   `getCredential()`, `updateCredential()` and `deleteCredential()`. Secrets are
   write-only; responses carry `clientSecretSet` / `secretSet`.
+- `client.createTrigger()`, `listTriggers()`, `getTrigger()`, `updateTrigger()`
+  (`cron`, `event`, `conversationKey`, `fireAt` and `postTo` are sent only when
+  the key is present; `null` clears them), `deleteTrigger()`, `fireTrigger()`
+  (a busy agent is a 409 `NornsApiError`) and `sendEvent()`.
+- `client.createHook()`, `listHooks()`, `getHook()`, `updateHook()`
+  (`messagePath` and `conversationKeyPath` are sent only when the key is
+  present; `null` clears them) and `deleteHook()`. The server generates the
+  token.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.
