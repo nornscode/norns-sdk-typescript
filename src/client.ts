@@ -19,14 +19,23 @@ import type {
   CreateConnectionOptions,
   CreateConnectionRouteOptions,
   CreateCredentialOptions,
+  CreateHookOptions,
   CreateOAuthProviderOptions,
+  CreateTriggerOptions,
   Credential,
+  FireTriggerResult,
+  Hook,
+  ListTriggersOptions,
   OAuthGrant,
   OAuthProvider,
   RouteMatch,
+  SendEventResult,
+  Trigger,
   UpdateConnectionOptions,
   UpdateCredentialOptions,
+  UpdateHookOptions,
   UpdateOAuthProviderOptions,
+  UpdateTriggerOptions,
 } from "./types.js";
 import {
   type AgentDefinitionVersion,
@@ -1305,6 +1314,179 @@ export class NornsClient {
   }
 
   // --- End OAuth providers, grants and credentials ---
+
+  // --- Triggers, events and hooks ---
+
+  /**
+   * Create a trigger: it starts a run of a subagent on a schedule, when an
+   * event arrives, or once. Only the options given are sent; the server
+   * validates them against the `kind` (a 422 is a `NornsApiError`).
+   */
+  async createTrigger(options: CreateTriggerOptions): Promise<Trigger> {
+    const body: Raw = {
+      subagent_id: options.subagentId,
+      name: options.name,
+      message: options.message,
+    };
+    if (options.kind !== undefined) body.kind = options.kind;
+    if (options.cron !== undefined) body.cron = options.cron;
+    if (options.timezone !== undefined) body.timezone = options.timezone;
+    if (options.event !== undefined) body.event = options.event;
+    if (options.eventFilter !== undefined) body.event_filter = options.eventFilter;
+    if (options.conversationKey !== undefined) body.conversation_key = options.conversationKey;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if (options.fireAt !== undefined) body.fire_at = options.fireAt;
+    if (options.postTo !== undefined) body.post_to = options.postTo;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/triggers", { body });
+    return parseTrigger(res.data);
+  }
+
+  /** The triggers this key can see; `subagentId` lists one subagent's. */
+  async listTriggers(options: ListTriggersOptions = {}): Promise<Trigger[]> {
+    const query: Record<string, string | number> = {};
+    if (options.subagentId !== undefined) query.subagent_id = options.subagentId;
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/triggers", { query });
+    return res.data.map(parseTrigger);
+  }
+
+  /** One trigger. */
+  async getTrigger(id: number | string): Promise<Trigger> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}`,
+    );
+    return parseTrigger(res.data);
+  }
+
+  /**
+   * Change a trigger. Only the options given are sent, so `enabled: false`
+   * disables it. `cron`, `event`, `conversationKey`, `fireAt` and `postTo`
+   * are sent whenever the key is present, even as `null`, which clears them;
+   * leaving one out keeps it. The server validates the whole trigger on every
+   * update, so the fields the `kind` needs must be set (a 422 is a
+   * `NornsApiError`). The subagent cannot change.
+   */
+  async updateTrigger(id: number | string, options: UpdateTriggerOptions): Promise<Trigger> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.kind !== undefined) body.kind = options.kind;
+    if ("cron" in options) body.cron = options.cron;
+    if (options.timezone !== undefined) body.timezone = options.timezone;
+    if ("event" in options) body.event = options.event;
+    if (options.eventFilter !== undefined) body.event_filter = options.eventFilter;
+    if (options.message !== undefined) body.message = options.message;
+    if ("conversationKey" in options) body.conversation_key = options.conversationKey;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    if ("fireAt" in options) body.fire_at = options.fireAt;
+    if ("postTo" in options) body.post_to = options.postTo;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseTrigger(res.data);
+  }
+
+  /** Delete a trigger. */
+  async deleteTrigger(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/triggers/${encodeURIComponent(String(id))}`);
+  }
+
+  /**
+   * Fire a trigger now, outside its schedule. Returns the server's whole
+   * answer (`{ status, runId }`, not under `data`). It does not use up the
+   * next scheduled firing. A busy agent is a 409 `NornsApiError`.
+   */
+  async fireTrigger(id: number | string): Promise<FireTriggerResult> {
+    const res = await this.#request<Raw>(
+      "POST",
+      `/api/v2/triggers/${encodeURIComponent(String(id))}/fire`,
+    );
+    return { ...res, status: res.status as string, runId: res.run_id as number };
+  }
+
+  /**
+   * Deliver an event to the account's event triggers. Returns the server's
+   * whole answer (not under `data`): `fired` started a run, `skipped` matched
+   * but did not (a busy conversation, most often). An event nobody subscribed
+   * to is accepted with both lists empty. `event` is a lowercase name
+   * (`[a-z0-9][a-z0-9_.:-]{0,99}`); `payload` must be an object and is sent
+   * only when given. A malformed name or payload is a 422 `NornsApiError`.
+   */
+  async sendEvent(event: string, payload?: Record<string, unknown>): Promise<SendEventResult> {
+    const body: Raw = { event };
+    if (payload !== undefined) body.payload = payload;
+    const res = await this.#request<Raw>("POST", "/api/v2/events", { body });
+    return {
+      ...res,
+      status: res.status as string,
+      event: res.event as string,
+      fired: (res.fired as unknown[]) ?? [],
+      skipped: (res.skipped as unknown[]) ?? [],
+    };
+  }
+
+  /**
+   * Create an inbound hook: an outside service POSTs to its URL and the
+   * server starts a run. Only the options given are sent. The server
+   * generates the `token` (it comes back, with `path`); there is no way to
+   * choose one. `signingSecret` is write-only.
+   */
+  async createHook(options: CreateHookOptions): Promise<Hook> {
+    const body: Raw = { subagent_id: options.subagentId, name: options.name };
+    if (options.messagePath !== undefined) body.message_path = options.messagePath;
+    if (options.conversationKeyPath !== undefined)
+      body.conversation_key_path = options.conversationKeyPath;
+    if (options.signatureType !== undefined) body.signature_type = options.signatureType;
+    if (options.signingSecret !== undefined) body.signing_secret = options.signingSecret;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/hooks", { body });
+    return parseHook(res.data);
+  }
+
+  /** The hooks this key can see. The server takes no filters. */
+  async listHooks(): Promise<Hook[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/hooks");
+    return res.data.map(parseHook);
+  }
+
+  /** One hook, with its `token` and `path` (never the signing secret). */
+  async getHook(id: number | string): Promise<Hook> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/hooks/${encodeURIComponent(String(id))}`,
+    );
+    return parseHook(res.data);
+  }
+
+  /**
+   * Change a hook. Only the options given are sent, so `enabled: false`
+   * disables it. `messagePath` and `conversationKeyPath` are sent whenever
+   * the key is present, even as `null`, which clears them. The subagent and
+   * the token are fixed.
+   */
+  async updateHook(id: number | string, options: UpdateHookOptions): Promise<Hook> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if ("messagePath" in options) body.message_path = options.messagePath;
+    if ("conversationKeyPath" in options) body.conversation_key_path = options.conversationKeyPath;
+    if (options.signatureType !== undefined) body.signature_type = options.signatureType;
+    if (options.signingSecret !== undefined) body.signing_secret = options.signingSecret;
+    if (options.enabled !== undefined) body.enabled = options.enabled;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/hooks/${encodeURIComponent(String(id))}`,
+      { body },
+    );
+    return parseHook(res.data);
+  }
+
+  /** Delete a hook; its URL stops working. */
+  async deleteHook(id: number | string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/hooks/${encodeURIComponent(String(id))}`);
+  }
+
+  // --- End triggers, events and hooks ---
 }
 
 // --- Helpers ---
@@ -1805,5 +1987,46 @@ function parseCredential(c: Raw): Credential {
     lastUsedAt: (c.last_used_at as string | null) ?? null,
     insertedAt: c.inserted_at as string,
     updatedAt: c.updated_at as string,
+  };
+}
+
+// --- Parsers: triggers and hooks ---
+
+function parseTrigger(t: Raw): Trigger {
+  return {
+    id: t.id as number,
+    subagentId: t.subagent_id as number,
+    name: t.name as string,
+    kind: t.kind as string,
+    cron: (t.cron as string | null) ?? null,
+    timezone: (t.timezone as string | null) ?? null,
+    event: (t.event as string | null) ?? null,
+    eventFilter: (t.event_filter as Raw | null) ?? null,
+    message: t.message as string,
+    conversationKey: (t.conversation_key as string | null) ?? null,
+    enabled: t.enabled as boolean,
+    lastFiredAt: (t.last_fired_at as string | null) ?? null,
+    fireAt: (t.fire_at as string | null) ?? null,
+    selfScheduled: (t.self_scheduled as boolean) ?? false,
+    postTo: (t.post_to as Trigger["postTo"]) ?? null,
+    createdByRunId: (t.created_by_run_id as number | null) ?? null,
+    insertedAt: t.inserted_at as string,
+    updatedAt: t.updated_at as string,
+  };
+}
+
+function parseHook(h: Raw): Hook {
+  return {
+    id: h.id as number,
+    subagentId: h.subagent_id as number,
+    name: h.name as string,
+    token: h.token as string,
+    path: h.path as string,
+    messagePath: (h.message_path as string | null) ?? null,
+    conversationKeyPath: (h.conversation_key_path as string | null) ?? null,
+    signatureType: (h.signature_type as string) ?? "none",
+    enabled: h.enabled as boolean,
+    insertedAt: h.inserted_at as string,
+    updatedAt: h.updated_at as string,
   };
 }

@@ -240,6 +240,25 @@ await client.updateCredential(c.id, { secret: newSecret });      // rotate; noth
 await client.deleteCredential(c.id);
 ```
 
+### Triggers, events and hooks
+
+```ts
+const t = await client.createTrigger({ subagentId: 3, name: "digest", message: "Summarise", kind: "schedule", cron: "@daily" });
+await client.listTriggers({ subagentId: 3 });
+await client.getTrigger(t.id);
+await client.updateTrigger(t.id, { enabled: false });
+await client.updateTrigger(t.id, { postTo: null });   // null clears it; leave the key out to keep it
+const { runId } = await client.fireTrigger(t.id);     // a busy agent is a 409 NornsApiError
+await client.sendEvent("deploy.done", { env: "prod" }); // { status, event, fired, skipped }
+await client.deleteTrigger(t.id);
+
+const h = await client.createHook({ subagentId: 3, name: "github", signatureType: "github", signingSecret });
+await client.listHooks();
+await client.getHook(h.id);                            // h.token and h.path come from the server
+await client.updateHook(h.id, { messagePath: null }); // null clears it
+await client.deleteHook(h.id);
+```
+
 ### Grants and goals
 
 ```ts
