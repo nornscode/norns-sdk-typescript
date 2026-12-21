@@ -34,6 +34,13 @@ the new agent options.
   `deleteKey()` (by name) and `listWorkers()` (connected workers; serverless
   ones are not listed). Key and worker admin need a key over all agents, else
   403.
+- `client.createServerlessWorker()` (the server-generated `secret` is in the
+  create response only; there is no secret option), `listServerlessWorkers()`,
+  `getServerlessWorker()`, `updateServerlessWorker()` (only the fields given
+  are sent), `deleteServerlessWorker()` and `wakeServerlessWorker()` (202: the
+  wake is queued). Ids are the numeric `id`; all need a key over all agents,
+  else 403. `client.standIns()` returns short-lived stand-ins for credentials
+  used outside a run.
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.

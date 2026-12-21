@@ -813,3 +813,82 @@ export interface ConnectedWorker {
   serverless: boolean;
   connectedAt: string | null;
 }
+
+// --- Serverless workers and stand-ins ---
+
+/** A tool a serverless worker declares. */
+export interface ServerlessWorkerTool {
+  name: string;
+  description: string;
+  /** A JSON schema; sent as `input_schema`. */
+  inputSchema: Record<string, unknown>;
+  /** Matches `[a-z0-9][a-z0-9_.-]{0,62}`. */
+  pack?: string;
+}
+
+/** A serverless worker, declared once and woken by Norns when work arrives. */
+export interface ServerlessWorker {
+  /** The numeric row id the other calls take, not `workerId`. */
+  id: number;
+  workerId: string;
+  wakeUrl: string;
+  tools: ServerlessWorkerTool[];
+  /** A subset of `"llm"` and `"tools"`. */
+  capabilities: string[];
+  enabled: boolean;
+  /** `"all"` or the agent ids. */
+  agents: "all" | (number | string)[];
+  awake: boolean;
+  lastWokenAt: string | null;
+  insertedAt: string;
+  updatedAt: string;
+  /** Only on the `createServerlessWorker()` response, once. */
+  secret?: string;
+}
+
+/** There is no `secret` option: the server generates it. */
+export interface CreateServerlessWorkerOptions {
+  /** Unique in the account. */
+  workerId: string;
+  /** The http(s) URL Norns calls to wake the worker. */
+  wakeUrl: string;
+  tools?: ServerlessWorkerTool[];
+  /** A non-empty subset of `"llm"` and `"tools"`; the server defaults to `["tools"]`. */
+  capabilities?: string[];
+  /** The server defaults to true. */
+  enabled?: boolean;
+  /** `"all"` or a non-empty list of agent ids or slugs; the server defaults to the default agent. */
+  agents?: "all" | (number | string)[];
+}
+
+/** Only the fields given are sent. */
+export interface UpdateServerlessWorkerOptions {
+  workerId?: string;
+  wakeUrl?: string;
+  tools?: ServerlessWorkerTool[];
+  capabilities?: string[];
+  enabled?: boolean;
+  agents?: "all" | (number | string)[];
+}
+
+/** The answer to a wake: the wake was queued, not that the worker connected. */
+export interface WakeServerlessWorkerResult {
+  workerId: string;
+  /** `"waking"`. */
+  status: string;
+}
+
+export interface StandInsOptions {
+  /** Default: the first `person:` owner of a subagent that names the credentials. */
+  person?: string;
+}
+
+/** Stand-in tokens for work outside a run; the secrets are never included. */
+export interface StandIns {
+  person: string;
+  /** Credential name to its `nst_...` stand-in token. */
+  standIns: Record<string, string>;
+  agentId: number;
+  /** Seconds the stand-ins last (300). */
+  expiresIn: number;
+}
