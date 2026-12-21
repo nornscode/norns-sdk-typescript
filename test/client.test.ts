@@ -2136,3 +2136,31 @@ describe("run webhooks", () => {
     await expect(client.testRunWebhook(5)).rejects.toBeInstanceOf(NotFoundError);
   });
 });
+
+describe("listEvents", () => {
+  const event = {
+    id: 9,
+    event: "deploy.done",
+    payload: { env: "prod" },
+    source: "api",
+    agent: null,
+    run_id: null,
+    at: "2026-12-01T10:00:00Z",
+    deliveries: [{ trigger_id: 4, status: "delivered", run_id: 31, attempts: 1, error: null }],
+  };
+
+  it("unwraps data and sends no query without filters", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/events", [{ status: 200, body: { data: [event] } }]);
+    expect(await client.listEvents()).toEqual([event]);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/events" });
+    expect(api.requests.at(-1)?.query).toBe("");
+  });
+
+  it("sends event and limit when given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/events", [{ status: 200, body: { data: [] } }]);
+    expect(await client.listEvents({ event: "deploy.done", limit: 5 })).toEqual([]);
+    expect(api.requests.at(-1)?.query).toBe("?event=deploy.done&limit=5");
+  });
+});

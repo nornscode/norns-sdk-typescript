@@ -68,6 +68,7 @@ the new agent options.
 - `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.
 - `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
   `decideMilestone()`: goals for subagents.
+- `client.listEvents({ event, limit })`: the account's latest events with their deliveries.
 
 ### Changed
 - Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a

@@ -30,8 +30,11 @@ import type {
   CreateTriggerOptions,
   Credential,
   DeleteSessionOptions,
+  EventDelivery,
+  EventRecord,
   FireTriggerResult,
   Hook,
+  ListEventsOptions,
   ListSessionsOptions,
   ListTriggersOptions,
   OAuthGrant,
@@ -1959,6 +1962,25 @@ export class NornsClient {
   }
 
   // --- End serverless workers and stand-ins ---
+
+  // --- List events ---
+
+  /**
+   * The account's latest events, newest first, each with its deliveries. Only
+   * the options given are sent: `event` keeps one event name, `limit` defaults
+   * to 50 on the server and is clamped to 1..200. A key scoped to some
+   * agents sees the events they published and the deliveries to their
+   * triggers.
+   */
+  async listEvents(options: ListEventsOptions = {}): Promise<EventRecord[]> {
+    const query: Record<string, string | number> = {};
+    if (options.event !== undefined) query.event = options.event;
+    if (options.limit !== undefined) query.limit = options.limit;
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/events", { query });
+    return res.data.map(parseEventRecord);
+  }
+
+  // --- End list events ---
 }
 
 // --- Helpers ---
@@ -2619,5 +2641,28 @@ function parseServerlessWorker(w: Raw): ServerlessWorker {
     insertedAt: w.inserted_at as string,
     updatedAt: w.updated_at as string,
     ...(w.secret !== undefined ? { secret: w.secret as string } : {}),
+  };
+}
+
+// --- Parsers: events ---
+
+function parseEventRecord(e: Raw): EventRecord {
+  return {
+    id: e.id as number,
+    event: e.event as string,
+    payload: (e.payload as Record<string, unknown> | null) ?? null,
+    source: (e.source as string | null) ?? null,
+    agent: (e.agent as string | null) ?? null,
+    run_id: (e.run_id as number | null) ?? null,
+    at: e.at as string,
+    deliveries: ((e.deliveries as Raw[]) ?? []).map(
+      (d): EventDelivery => ({
+        trigger_id: (d.trigger_id as number | null) ?? null,
+        status: d.status as string,
+        run_id: (d.run_id as number | null) ?? null,
+        attempts: (d.attempts as number) ?? 0,
+        error: (d.error as string | null) ?? null,
+      }),
+    ),
   };
 }
