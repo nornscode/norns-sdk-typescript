@@ -618,7 +618,7 @@ export class NornsClient {
       if (options.message !== undefined) body.message = options.message;
       if (options.systemPrompt !== undefined) body.system_prompt = options.systemPrompt;
       if (options.model !== undefined) body.model = options.model;
-      const res = await this.#request<{ run_id: number; subagent_id: number; data: Raw }>(
+      const res = await this.#request<ForkRunResponse>(
         "POST",
         `/api/v2/runs/${encodeURIComponent(String(runId))}/fork`,
         { body },
@@ -1010,7 +1010,7 @@ export class NornsClient {
    *     const { tools, meta } = await client.listTools();
    */
   async listTools(): Promise<ToolList> {
-    const res = await this.#request<{ data: Raw[]; meta?: Raw }>("GET", "/api/v2/tools");
+    const res = await this.#request<ToolListResponse>("GET", "/api/v2/tools");
     return { tools: (res.data ?? []).map(parseToolInfo), meta: res.meta ?? {} };
   }
 
@@ -1023,11 +1023,7 @@ export class NornsClient {
     const query: Record<string, string | number> = {};
     if (options.days !== undefined) query.days = options.days;
     if (options.subagentId !== undefined) query.subagent_id = options.subagentId;
-    const res = await this.#request<{ data: ToolHealth[]; meta?: Raw }>(
-      "GET",
-      "/api/v2/tools/health",
-      { query },
-    );
+    const res = await this.#request<ToolsHealthResponse>("GET", "/api/v2/tools/health", { query });
     const meta = res.meta ?? {};
     return {
       tools: res.data ?? [],
@@ -2040,6 +2036,22 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // --- Parsers: wire snake_case → camelCase ---
 
 type Raw = Record<string, unknown>;
+
+interface ToolListResponse {
+  data: Raw[];
+  meta?: Raw;
+}
+
+interface ToolsHealthResponse {
+  data: ToolHealth[];
+  meta?: Raw;
+}
+
+interface ForkRunResponse {
+  run_id: number;
+  subagent_id: number;
+  data: Raw;
+}
 
 function parseWaitingFor(data: unknown): WaitingFor | null {
   if (!data || typeof data !== "object") return null;
