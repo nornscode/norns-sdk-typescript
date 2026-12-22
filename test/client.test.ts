@@ -2311,3 +2311,77 @@ describe("run groups", () => {
     });
   });
 });
+
+describe("creator keys and key rotation", () => {
+  const creator = { kind: "api", agents: "created" };
+  const data = { name: "bot key", scope: creator, inserted_at: "t" };
+
+  it("createCreatorKey POSTs the name and returns the token", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/creator_keys", [
+      { status: 201, body: { data: { ...data, token: "nrn_c" } } },
+    ]);
+    expect(await client.createCreatorKey("bot key")).toEqual({
+      name: "bot key",
+      scope: creator,
+      insertedAt: "t",
+      token: "nrn_c",
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/creator_keys",
+      body: { name: "bot key" },
+    });
+  });
+
+  it("listCreatorKeys GETs the keys without tokens", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/creator_keys", [{ status: 200, body: { data: [data] } }]);
+    const keys = await client.listCreatorKeys();
+    expect(keys).toEqual([{ name: "bot key", scope: creator, insertedAt: "t" }]);
+    expect(keys[0]).not.toHaveProperty("token");
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/creator_keys" });
+  });
+
+  it("deleteCreatorKey DELETEs by encoded name", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("DELETE /api/v2/creator_keys/bot%20key", [{ status: 204, body: undefined }]);
+    expect(await client.deleteCreatorKey("bot key")).toBeUndefined();
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "DELETE",
+      path: "/api/v2/creator_keys/bot%20key",
+    });
+  });
+
+  it("rotateCreatorKey POSTs by encoded name and returns the new token", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/creator_keys/bot%20key/rotate", [
+      { status: 200, body: { data: { ...data, token: "nrn_new" } } },
+    ]);
+    expect(await client.rotateCreatorKey("bot key")).toEqual({
+      name: "bot key",
+      scope: creator,
+      insertedAt: "t",
+      token: "nrn_new",
+    });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/creator_keys/bot%20key/rotate",
+    });
+  });
+
+  it("rotateKey POSTs by encoded name and returns the new token", async () => {
+    const { client, api } = makeClient();
+    const all = { kind: "api", agents: "all" };
+    api.scripted.set("POST /api/v2/keys/ci/rotate", [
+      { status: 200, body: { data: { name: "ci", scope: all, inserted_at: "t", token: "nrn_r" } } },
+    ]);
+    expect(await client.rotateKey("ci")).toEqual({
+      name: "ci",
+      scope: all,
+      insertedAt: "t",
+      token: "nrn_r",
+    });
+    expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/keys/ci/rotate" });
+  });
+});

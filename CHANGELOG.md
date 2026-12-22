@@ -8,6 +8,10 @@ Needs a Norns with these features (norns PRs 118-127). Older servers ignore
 the new agent options.
 
 ### Added
+- `client.createCreatorKey()`, `listCreatorKeys()`, `deleteCreatorKey()`,
+  `rotateCreatorKey()` and `rotateKey()` (all by name). The `token` is returned
+  only by create and rotate. Creator key calls need a key with
+  `mints_creator_keys` (else a 403); `rotateKey()` needs a key over all agents.
 - `client.listConnectors()`, `createConnection()`, `listConnections()`,
   `getConnection()`, `updateConnection()` (`agent` is sent only when the key is
   present; `null` or `""` means any agent), `deleteConnection()`,

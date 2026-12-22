@@ -2093,6 +2093,72 @@ export class NornsClient {
   }
 
   // --- End run groups ---
+
+  // --- Creator keys and key rotation ---
+
+  /**
+   * Mint a creator key: a key that may create agents and then reaches only
+   * the agents it created (scope `{kind: "api", agents: "created"}`). Only a
+   * key with `mints_creator_keys` may call it; any other key gets a 403
+   * `NornsApiError`.
+   *
+   * The `token` on the returned key is returned ONCE, here (and by
+   * `rotateCreatorKey()`). The server keeps only its hash and
+   * `listCreatorKeys()` never shows it, so save it now.
+   */
+  async createCreatorKey(name: string): Promise<CreatedApiKey> {
+    const res = await this.#request<{ data: Raw }>("POST", "/api/v2/creator_keys", {
+      body: { name },
+    });
+    return { ...parseApiKey(res.data), token: res.data.token as string };
+  }
+
+  /**
+   * The creator keys the calling key minted (tokens are never included).
+   * Needs `mints_creator_keys`, else a 403 `NornsApiError`.
+   */
+  async listCreatorKeys(): Promise<ApiKey[]> {
+    const res = await this.#request<{ data: Raw[] }>("GET", "/api/v2/creator_keys");
+    return res.data.map(parseApiKey);
+  }
+
+  /**
+   * Revoke a creator key by name. Needs `mints_creator_keys`, else a 403
+   * `NornsApiError`; a creator key the caller did not mint is a 404.
+   */
+  async deleteCreatorKey(name: string): Promise<void> {
+    await this.#request("DELETE", `/api/v2/creator_keys/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Issue a new token for a creator key, by name; the old token stops
+   * working. The new `token` is returned ONCE, here. Needs
+   * `mints_creator_keys`, else a 403 `NornsApiError`; a creator key the
+   * caller did not mint is a 404.
+   */
+  async rotateCreatorKey(name: string): Promise<CreatedApiKey> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/creator_keys/${encodeURIComponent(name)}/rotate`,
+    );
+    return { ...parseApiKey(res.data), token: res.data.token as string };
+  }
+
+  /**
+   * Issue a new token for an API key, by name; the old token stops working.
+   * The new `token` is returned ONCE, here. Account-wide admin: only a key
+   * over every agent may call it, any other key gets a 403 `NornsApiError`;
+   * an unknown name is a 404.
+   */
+  async rotateKey(name: string): Promise<CreatedApiKey> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/keys/${encodeURIComponent(name)}/rotate`,
+    );
+    return { ...parseApiKey(res.data), token: res.data.token as string };
+  }
+
+  // --- End creator keys ---
 }
 
 // --- Helpers ---

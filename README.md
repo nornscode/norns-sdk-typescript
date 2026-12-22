@@ -296,6 +296,18 @@ await client.listWorkers();                             // connected workers, no
 
 Key and worker admin need a key over all agents; any other key gets a 403.
 
+```ts
+const r = await client.rotateKey("ci");                 // new token, shown once; the old one stops working
+
+const c = await client.createCreatorKey("bot");         // scope { kind: "api", agents: "created" }
+c.token;                                                // shown once, here and on rotate
+await client.listCreatorKeys();                         // no tokens
+await client.rotateCreatorKey("bot");
+await client.deleteCreatorKey("bot");
+```
+
+The creator key calls need a key with `mints_creator_keys` (else a 403), and rotating or deleting a creator key the caller did not mint is a 404.
+
 ### Serverless workers and stand-ins
 
 ```ts
