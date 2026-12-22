@@ -324,6 +324,18 @@ await client.listEvents({ event: "deploy.done", limit: 20 });
 
 Serverless worker admin needs a key over all agents; any other key gets a 403.
 
+### Run groups
+
+```ts
+const g = await client.createRunGroup("pls", { name: "nightly", budgetUsd: "12.50" });
+await client.listRunGroups("pls", { status: "open" });
+await client.getRunGroup("pls", g.id);                // with run counts per status and spentUsd
+await client.updateRunGroup("pls", g.id, { budgetUsd: null }); // null removes the cap
+await client.listRunGroupRuns("pls", g.id, { status: "running", limit: 50 });
+await client.closeRunGroup("pls", g.id);
+await client.cancelRunGroup("pls", g.id);
+```
+
 ### Grants and goals
 
 ```ts

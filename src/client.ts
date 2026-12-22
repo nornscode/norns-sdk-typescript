@@ -26,6 +26,7 @@ import type {
   CreateHookOptions,
   CreateKeyOptions,
   CreateOAuthProviderOptions,
+  CreateRunGroupOptions,
   CreateServerlessWorkerOptions,
   CreateTriggerOptions,
   Credential,
@@ -35,11 +36,16 @@ import type {
   FireTriggerResult,
   Hook,
   ListEventsOptions,
+  ListRunGroupRunsOptions,
+  ListRunGroupsOptions,
   ListSessionsOptions,
   ListTriggersOptions,
   OAuthGrant,
   OAuthProvider,
   RouteMatch,
+  RunGroup,
+  RunGroupDetail,
+  RunGroupUnpriced,
   SendEventResult,
   ServerlessWorker,
   ServerlessWorkerTool,
@@ -52,6 +58,7 @@ import type {
   UpdateCredentialOptions,
   UpdateHookOptions,
   UpdateOAuthProviderOptions,
+  UpdateRunGroupOptions,
   UpdateServerlessWorkerOptions,
   UpdateSessionOptions,
   UpdateTriggerOptions,
@@ -1977,6 +1984,115 @@ export class NornsClient {
   }
 
   // --- End list events ---
+
+  // --- Run groups ---
+
+  /**
+   * An agent's run groups. `status` is sent only when given. The groups come
+   * without their run counts and spend; `getRunGroup()` has those.
+   */
+  async listRunGroups(agent: AgentRef, options: ListRunGroupsOptions = {}): Promise<RunGroup[]> {
+    const query: Record<string, string> = {};
+    if (options.status !== undefined) query.status = options.status;
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups`,
+      { query },
+    );
+    return res.data.map(parseRunGroup);
+  }
+
+  /**
+   * Create a run group. Only the options given are sent. A name over 200
+   * characters or a `budgetUsd` that is not above 0 is a 422 `NornsApiError`.
+   */
+  async createRunGroup(
+    agent: AgentRef,
+    options: CreateRunGroupOptions = {},
+  ): Promise<RunGroupDetail> {
+    const body: Raw = {};
+    if (options.name !== undefined) body.name = options.name;
+    if (options.budgetUsd !== undefined) body.budget_usd = options.budgetUsd;
+    if (options.metadata !== undefined) body.metadata = options.metadata;
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups`,
+      { body },
+    );
+    return parseRunGroupDetail(res.data);
+  }
+
+  /** One run group in full: run counts per status and the spend. */
+  async getRunGroup(agent: AgentRef, group: AgentRef): Promise<RunGroupDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups/${encodeURIComponent(String(group))}`,
+    );
+    return parseRunGroupDetail(res.data);
+  }
+
+  /**
+   * Change a run group. `name`, `budgetUsd` and `metadata` are sent whenever
+   * the key is present, even as `null`: `budgetUsd: null` removes the cap and
+   * `name: null` clears the name. Leaving one out keeps it. Raising the budget
+   * of an `over_budget` group above its spend reopens it.
+   */
+  async updateRunGroup(
+    agent: AgentRef,
+    group: AgentRef,
+    options: UpdateRunGroupOptions,
+  ): Promise<RunGroupDetail> {
+    const body: Raw = {};
+    if ("name" in options) body.name = options.name;
+    if ("budgetUsd" in options) body.budget_usd = options.budgetUsd;
+    if ("metadata" in options) body.metadata = options.metadata;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups/${encodeURIComponent(String(group))}`,
+      { body },
+    );
+    return parseRunGroupDetail(res.data);
+  }
+
+  /**
+   * The runs of a group. `status` and `limit` are sent only when given;
+   * `limit` defaults to 100 on the server and is clamped to 1..500.
+   */
+  async listRunGroupRuns(
+    agent: AgentRef,
+    group: AgentRef,
+    options: ListRunGroupRunsOptions = {},
+  ): Promise<Run[]> {
+    const query: Record<string, string | number> = {};
+    if (options.status !== undefined) query.status = options.status;
+    if (options.limit !== undefined) query.limit = options.limit;
+    const res = await this.#request<{ data: Raw[] }>(
+      "GET",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups/${encodeURIComponent(String(group))}/runs`,
+      { query },
+    );
+    return res.data.map(parseRun);
+  }
+
+  /** Close a run group. A group that is not open comes back unchanged. */
+  async closeRunGroup(agent: AgentRef, group: AgentRef): Promise<RunGroupDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups/${encodeURIComponent(String(group))}/close`,
+    );
+    return parseRunGroupDetail(res.data);
+  }
+
+  /** Cancel a run group: its status becomes `"cancelled"`. */
+  async cancelRunGroup(agent: AgentRef, group: AgentRef): Promise<RunGroupDetail> {
+    const res = await this.#request<{ data: Raw }>(
+      "POST",
+      `/api/v2/agents/${encodeURIComponent(String(agent))}/groups/${encodeURIComponent(String(group))}/cancel`,
+    );
+    return parseRunGroupDetail(res.data);
+  }
+
+  // --- End run groups ---
 }
 
 // --- Helpers ---
@@ -2674,6 +2790,37 @@ function parseEventRecord(e: Raw): EventRecord {
         run_id: (d.run_id as number | null) ?? null,
         attempts: (d.attempts as number) ?? 0,
         error: (d.error as string | null) ?? null,
+      }),
+    ),
+  };
+}
+
+// --- Parsers: run groups ---
+
+function parseRunGroup(g: Raw): RunGroup {
+  return {
+    id: g.id as number,
+    agentId: g.agent_id as number | string,
+    name: (g.name as string | null) ?? null,
+    status: g.status as RunGroup["status"],
+    budgetUsd: (g.budget_usd as string | null) ?? null,
+    metadata: (g.metadata as Raw) ?? {},
+    createdBy: (g.created_by as string | null) ?? null,
+    closedAt: (g.closed_at as string | null) ?? null,
+    insertedAt: g.inserted_at as string,
+  };
+}
+
+function parseRunGroupDetail(g: Raw): RunGroupDetail {
+  return {
+    ...parseRunGroup(g),
+    runs: (g.runs as Record<string, number>) ?? {},
+    spentUsd: (g.spent_usd as string) ?? "0",
+    unpriced: ((g.unpriced as Raw[] | undefined) ?? []).map(
+      (u): RunGroupUnpriced => ({
+        model: (u.model as string | null) ?? null,
+        inputTokens: u.input_tokens as number,
+        outputTokens: u.output_tokens as number,
       }),
     ),
   };
