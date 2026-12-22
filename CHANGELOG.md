@@ -69,6 +69,9 @@ the new agent options.
 - `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
   `decideMilestone()`: goals for subagents.
 - `client.listEvents({ event, limit })`: the account's latest events with their deliveries.
+- `client.listRunGroups()`, `createRunGroup()`, `getRunGroup()`, `updateRunGroup()`
+  (`name`, `budgetUsd` and `metadata` are sent whenever the key is present; `budgetUsd: null`
+  removes the cap), `listRunGroupRuns()`, `closeRunGroup()` and `cancelRunGroup()`.
 
 ### Changed
 - Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a

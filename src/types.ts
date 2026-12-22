@@ -998,3 +998,64 @@ export interface EventRecord {
   at: string;
   deliveries: EventDelivery[];
 }
+
+export type RunGroupStatus = "open" | "closed" | "over_budget" | "cancelled";
+
+export interface ListRunGroupsOptions {
+  /** Only groups in this status. */
+  status?: RunGroupStatus;
+}
+
+export interface CreateRunGroupOptions {
+  /** At most 200 characters. */
+  name?: string;
+  /** Spend cap in dollars; must be above 0. */
+  budgetUsd?: number | string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateRunGroupOptions {
+  /** `null` clears the name. */
+  name?: string | null;
+  /** `null` removes the cap. Raising it above the spend reopens an `over_budget` group. */
+  budgetUsd?: number | string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ListRunGroupRunsOptions {
+  /** Only runs in this status. */
+  status?: string;
+  /** Default 100; the server clamps it to 1..500. */
+  limit?: number;
+}
+
+/** A run group as `listRunGroups()` returns it. */
+export interface RunGroup {
+  id: number;
+  agentId: number | string;
+  name: string | null;
+  status: RunGroupStatus;
+  /** Dollars as a decimal string, so nothing rounds them through a float; `null` means no cap. */
+  budgetUsd: string | null;
+  metadata: Record<string, unknown>;
+  createdBy: string | null;
+  closedAt: string | null;
+  insertedAt: string;
+}
+
+/** A run group in full, as every other run group operation returns it. */
+export interface RunGroupDetail extends RunGroup {
+  /** Count of the group's runs per run status. */
+  runs: Record<string, number>;
+  /** Dollars spent, as a decimal string. */
+  spentUsd: string;
+  /** Models whose usage has no price, with their token counts; empty when all spend is priced. */
+  unpriced: RunGroupUnpriced[];
+}
+
+/** A model whose usage in a run group has no price. */
+export interface RunGroupUnpriced {
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+}

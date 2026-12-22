@@ -2164,3 +2164,150 @@ describe("listEvents", () => {
     expect(api.requests.at(-1)?.query).toBe("?event=deploy.done&limit=5");
   });
 });
+
+describe("run groups", () => {
+  const base = {
+    id: 3,
+    agent_id: 7,
+    name: "nightly",
+    status: "open",
+    budget_usd: "12.50",
+    metadata: { k: 1 },
+    created_by: null,
+    closed_at: null,
+    inserted_at: "2026-12-01T10:00:00Z",
+  };
+  const detail = {
+    ...base,
+    runs: { running: 3, completed: 12 },
+    spent_usd: "1.25",
+    unpriced: [{ model: "x-1", input_tokens: 10, output_tokens: 5 }],
+  };
+  const group = {
+    id: 3,
+    agentId: 7,
+    name: "nightly",
+    status: "open",
+    budgetUsd: "12.50",
+    metadata: { k: 1 },
+    createdBy: null,
+    closedAt: null,
+    insertedAt: "2026-12-01T10:00:00Z",
+  };
+  const groupDetail = {
+    ...group,
+    runs: { running: 3, completed: 12 },
+    spentUsd: "1.25",
+    unpriced: [{ model: "x-1", inputTokens: 10, outputTokens: 5 }],
+  };
+
+  it("listRunGroups sends status only when given", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/pls/groups", [
+      { status: 200, body: { data: [base] } },
+      { status: 200, body: { data: [] } },
+    ]);
+    expect(await client.listRunGroups("pls")).toEqual([group]);
+    expect(api.requests.at(-1)?.query).toBe("");
+    expect(await client.listRunGroups("pls", { status: "over_budget" })).toEqual([]);
+    expect(api.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/v2/agents/pls/groups" });
+    expect(api.requests.at(-1)?.query).toBe("?status=over_budget");
+  });
+
+  it("createRunGroup sends only the keys given, snake_case", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/groups", [
+      { status: 201, body: { data: detail } },
+      { status: 201, body: { data: detail } },
+    ]);
+    expect(
+      await client.createRunGroup("pls", {
+        name: "nightly",
+        budgetUsd: "12.50",
+        metadata: { k: 1 },
+      }),
+    ).toEqual(groupDetail);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/groups",
+      body: { name: "nightly", budget_usd: "12.50", metadata: { k: 1 } },
+    });
+    await client.createRunGroup("pls");
+    expect(api.requests.at(-1)?.body).toEqual({});
+  });
+
+  it("getRunGroup encodes ids and parses the detail", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/agents/a%20b/groups/g%2F1", [
+      { status: 200, body: { data: detail } },
+    ]);
+    expect(await client.getRunGroup("a b", "g/1")).toEqual(groupDetail);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/agents/a%20b/groups/g%2F1",
+    });
+  });
+
+  it("updateRunGroup sends present keys, even null, and omits absent ones", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/agents/pls/groups/3", [
+      { status: 200, body: { data: { ...detail, budget_usd: null, name: null } } },
+      { status: 200, body: { data: detail } },
+    ]);
+    const out = await client.updateRunGroup("pls", 3, { budgetUsd: null, name: null });
+    expect(out).toMatchObject({ budgetUsd: null, name: null });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/agents/pls/groups/3",
+      body: { budget_usd: null, name: null },
+    });
+    expect(api.requests.at(-1)?.body).not.toHaveProperty("metadata");
+    await client.updateRunGroup("pls", 3, { metadata: {} });
+    expect(api.requests.at(-1)?.body).toEqual({ metadata: {} });
+  });
+
+  it("listRunGroupRuns sends status and limit and parses runs", async () => {
+    const { client, api } = makeClient();
+    const run = {
+      id: 31,
+      subagent_id: 7,
+      status: "running",
+      group_id: 3,
+      inserted_at: "2026-12-01T10:00:00Z",
+    };
+    api.scripted.set("GET /api/v2/agents/pls/groups/3/runs", [
+      { status: 200, body: { data: [run] } },
+      { status: 200, body: { data: [] } },
+    ]);
+    const runs = await client.listRunGroupRuns("pls", 3, { status: "running", limit: 50 });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ id: 31, agentId: 7, status: "running" });
+    expect(api.requests.at(-1)?.query).toBe("?status=running&limit=50");
+    await client.listRunGroupRuns("pls", 3);
+    expect(api.requests.at(-1)?.query).toBe("");
+  });
+
+  it("closeRunGroup POSTs without a body", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/groups/3/close", [
+      { status: 200, body: { data: { ...detail, status: "closed" } } },
+    ]);
+    expect(await client.closeRunGroup("pls", 3)).toMatchObject({ status: "closed" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/groups/3/close",
+    });
+  });
+
+  it("cancelRunGroup POSTs without a body", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("POST /api/v2/agents/pls/groups/3/cancel", [
+      { status: 200, body: { data: { ...detail, status: "cancelled" } } },
+    ]);
+    expect(await client.cancelRunGroup("pls", 3)).toMatchObject({ status: "cancelled" });
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "POST",
+      path: "/api/v2/agents/pls/groups/3/cancel",
+    });
+  });
+});
