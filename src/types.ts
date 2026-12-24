@@ -792,6 +792,32 @@ export interface CreatedApiKey extends ApiKey {
   token: string;
 }
 
+/** A creator key's spend caps in USD; `null` is no cap. */
+export interface KeySpendCaps {
+  hourlyUsd: string | null;
+  dailyUsd: string | null;
+}
+
+/** What a creator key's Agents have spent in one window. */
+export interface KeySpendWindow {
+  spentUsd: string;
+  resetsAt: string | null;
+}
+
+/** A creator key with its caps and spend, keyed by window. */
+export interface ApiKeyWithSpend extends ApiKey {
+  spendCaps: KeySpendCaps;
+  spend: Record<string, KeySpendWindow>;
+}
+
+/** Spend caps to set; a `null` removes that cap, a key left out is unchanged. */
+export interface UpdateCreatorKeyOptions {
+  spendCaps: {
+    hourlyUsd?: number | null;
+    dailyUsd?: number | null;
+  };
+}
+
 export interface CreateKeyOptions {
   /** 1 to 100 characters, unique in the account. */
   name: string;

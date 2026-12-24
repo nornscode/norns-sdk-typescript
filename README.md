@@ -302,6 +302,8 @@ const r = await client.rotateKey("ci");                 // new token, shown once
 const c = await client.createCreatorKey("bot");         // scope { kind: "api", agents: "created" }
 c.token;                                                // shown once, here and on rotate
 await client.listCreatorKeys();                         // no tokens
+await client.getCreatorKey("bot");                      // with spendCaps and spend per window
+await client.updateCreatorKey("bot", { spendCaps: { dailyUsd: 5, hourlyUsd: null } }); // null removes a cap
 await client.rotateCreatorKey("bot");
 await client.deleteCreatorKey("bot");
 ```

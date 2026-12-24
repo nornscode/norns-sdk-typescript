@@ -2353,6 +2353,59 @@ describe("creator keys and key rotation", () => {
     });
   });
 
+  const withSpend = {
+    ...data,
+    spend_caps: { hourly_usd: "1.5", daily_usd: null },
+    spend: { hourly: { spent_usd: "0.2500", resets_at: "t2" } },
+  };
+  const parsedWithSpend = {
+    name: "bot key",
+    scope: creator,
+    insertedAt: "t",
+    spendCaps: { hourlyUsd: "1.5", dailyUsd: null },
+    spend: { hourly: { spentUsd: "0.2500", resetsAt: "t2" } },
+  };
+
+  it("getCreatorKey GETs by encoded name and returns the spend", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("GET /api/v2/creator_keys/bot%20key", [
+      { status: 200, body: { data: withSpend } },
+    ]);
+    expect(await client.getCreatorKey("bot key")).toEqual(parsedWithSpend);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/api/v2/creator_keys/bot%20key",
+    });
+  });
+
+  it("updateCreatorKey PATCHes spend_caps by encoded name", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/creator_keys/bot%20key", [
+      { status: 200, body: { data: withSpend } },
+    ]);
+    const key = await client.updateCreatorKey("bot key", {
+      spendCaps: { hourlyUsd: 1.5, dailyUsd: 10 },
+    });
+    expect(key).toEqual(parsedWithSpend);
+    expect(api.requests.at(-1)).toMatchObject({
+      method: "PATCH",
+      path: "/api/v2/creator_keys/bot%20key",
+      body: { spend_caps: { hourly_usd: 1.5, daily_usd: 10 } },
+    });
+  });
+
+  it("updateCreatorKey sends null to remove a cap and omits absent caps", async () => {
+    const { client, api } = makeClient();
+    api.scripted.set("PATCH /api/v2/creator_keys/bot%20key", [
+      { status: 200, body: { data: withSpend } },
+      { status: 200, body: { data: withSpend } },
+    ]);
+    await client.updateCreatorKey("bot key", { spendCaps: { dailyUsd: null } });
+    expect(api.requests.at(-1)?.body).toEqual({ spend_caps: { daily_usd: null } });
+    await client.updateCreatorKey("bot key", { spendCaps: { hourlyUsd: 2 } });
+    expect(api.requests.at(-1)?.body).toEqual({ spend_caps: { hourly_usd: 2 } });
+  });
+
   it("rotateCreatorKey POSTs by encoded name and returns the new token", async () => {
     const { client, api } = makeClient();
     api.scripted.set("POST /api/v2/creator_keys/bot%20key/rotate", [
