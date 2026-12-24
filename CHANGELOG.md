@@ -12,6 +12,10 @@ the new agent options.
   `rotateCreatorKey()` and `rotateKey()` (all by name). The `token` is returned
   only by create and rotate. Creator key calls need a key with
   `mints_creator_keys` (else a 403); `rotateKey()` needs a key over all agents.
+- `client.getCreatorKey()` (a minted key with its `spendCaps` and `spend` per
+  window; 404 if the caller did not mint it) and `updateCreatorKey()` (sets
+  `spendCaps`; a `null` cap is sent as `null` and removes it, an omitted one is
+  unchanged; 422 above `minted_daily_cap_usd`).
 - `client.listConnectors()`, `createConnection()`, `listConnections()`,
   `getConnection()`, `updateConnection()` (`agent` is sent only when the key is
   present; `null` or `""` means any agent), `deleteConnection()`,

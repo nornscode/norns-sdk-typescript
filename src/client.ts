@@ -12,6 +12,7 @@ import {
 import type {
   ApiKey,
   ApiKeyScope,
+  ApiKeyWithSpend,
   ConnectedWorker,
   Connection,
   ConnectionBinding,
@@ -55,6 +56,7 @@ import type {
   StandInsOptions,
   Trigger,
   UpdateConnectionOptions,
+  UpdateCreatorKeyOptions,
   UpdateCredentialOptions,
   UpdateHookOptions,
   UpdateOAuthProviderOptions,
@@ -2131,6 +2133,39 @@ export class NornsClient {
   }
 
   /**
+   * One creator key the calling key minted, by name, with its spend caps and
+   * what its Agents have spent (`spend`, keyed by window). Needs
+   * `mints_creator_keys`, else a 403 `NornsApiError`; a creator key the caller
+   * did not mint is a 404.
+   */
+  async getCreatorKey(name: string): Promise<ApiKeyWithSpend> {
+    const res = await this.#request<{ data: Raw }>(
+      "GET",
+      `/api/v2/creator_keys/${encodeURIComponent(name)}`,
+    );
+    return parseApiKeyWithSpend(res.data);
+  }
+
+  /**
+   * Change a creator key's spend caps, by name. A `null` cap is sent as
+   * `null` and removes it; a cap left out is unchanged. `spendCaps` is
+   * required (else a 422), as is `dailyUsd` within the minting key's
+   * `minted_daily_cap_usd`. Needs `mints_creator_keys`, else a 403
+   * `NornsApiError`; a creator key the caller did not mint is a 404.
+   */
+  async updateCreatorKey(name: string, options: UpdateCreatorKeyOptions): Promise<ApiKeyWithSpend> {
+    const caps: Raw = {};
+    if ("hourlyUsd" in options.spendCaps) caps.hourly_usd = options.spendCaps.hourlyUsd;
+    if ("dailyUsd" in options.spendCaps) caps.daily_usd = options.spendCaps.dailyUsd;
+    const res = await this.#request<{ data: Raw }>(
+      "PATCH",
+      `/api/v2/creator_keys/${encodeURIComponent(name)}`,
+      { body: { spend_caps: caps } },
+    );
+    return parseApiKeyWithSpend(res.data);
+  }
+
+  /**
    * Issue a new token for a creator key, by name; the old token stops
    * working. The new `token` is returned ONCE, here. Needs
    * `mints_creator_keys`, else a 403 `NornsApiError`; a creator key the
@@ -2789,6 +2824,25 @@ function parseApiKey(k: Raw): ApiKey {
     name: k.name as string,
     scope: k.scope as Raw,
     insertedAt: k.inserted_at as string,
+  };
+}
+
+function parseApiKeyWithSpend(k: Raw): ApiKeyWithSpend {
+  const caps = (k.spend_caps as Raw | undefined) ?? {};
+  const spend: ApiKeyWithSpend["spend"] = {};
+  for (const [window, w] of Object.entries((k.spend as Record<string, Raw> | undefined) ?? {})) {
+    spend[window] = {
+      spentUsd: w.spent_usd as string,
+      resetsAt: (w.resets_at as string | null) ?? null,
+    };
+  }
+  return {
+    ...parseApiKey(k),
+    spendCaps: {
+      hourlyUsd: (caps.hourly_usd as string | null) ?? null,
+      dailyUsd: (caps.daily_usd as string | null) ?? null,
+    },
+    spend,
   };
 }
 
