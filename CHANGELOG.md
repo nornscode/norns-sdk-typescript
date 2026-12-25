@@ -2,10 +2,7 @@
 
 All notable changes to `norns-sdk` are documented in this file.
 
-## [0.6.0] - unreleased
-
-Needs a Norns with these features (norns PRs 118-127). Older servers ignore
-the new agent options.
+## [0.7.0] - 2026-12-25
 
 ### Added
 - `client.createCreatorKey()`, `listCreatorKeys()`, `deleteCreatorKey()`,
@@ -49,6 +46,38 @@ the new agent options.
   wake is queued). Ids are the numeric `id`; all need a key over all agents,
   else 403. `client.standIns()` returns short-lived stand-ins for credentials
   used outside a run.
+- `client.agents.delete()`, `restore()`, `status()` and `runs()`: archive,
+  restore, inspect and list the runs of a subagent.
+- `client.listAgentRecords()`, `createAgent()`, `getAgentRecord()`, `deleteAgent()`,
+  `restoreAgent()`, `getAgentDefinition()` and `listAgentVersions()`: the
+  `/api/v2/agents` operations. `agents.list()`/`agents.get()` still read
+  subagents.
+- `client.runs.summary()` and `runs.fork()`; `client.listTools()` and
+  `toolsHealth()`; `client.createRunWebhook()`, `listRunWebhooks()`,
+  `getRunWebhook()`, `updateRunWebhook()`, `deleteRunWebhook()` and
+  `testRunWebhook()`.
+- `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.
+- `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
+  `decideMilestone()`: goals for subagents.
+- `client.listEvents({ event, limit })`: the account's latest events with their deliveries.
+- `client.listRunGroups()`, `createRunGroup()`, `getRunGroup()`, `updateRunGroup()`
+  (`name`, `budgetUsd` and `metadata` are sent whenever the key is present; `budgetUsd: null`
+  removes the cap), `listRunGroupRuns()`, `closeRunGroup()` and `cancelRunGroup()`.
+
+### Changed
+- The release workflow now publishes and tags a new version when its bump
+  merges to main.
+- The response types of `listTools()`, `toolsHealth()` and `runs.fork()` are
+  named internally; the public API is unchanged.
+- Dev dependency: vite (pulled in by vitest) bumped to 8.3.7
+  (GHSA-p4f5-76q4-ffq7).
+
+## [0.6.0] - 2026-12-16
+
+Needs a Norns with these features (norns PRs 118-127). Older servers ignore
+the new agent options.
+
+### Added
 - `defineAgent()`: `builtins`, `packs`, `owners`, `callerRules`,
   `inputPolicy`, `debounceMs`, `role` and `family`.
 - `tool({ pack })` and `inPack()`: tool packs.
@@ -61,25 +90,7 @@ the new agent options.
 - `client.runs.recordOutcome()`, `runs.outcomes()`, `runs.cancel()`, and
   `runs.list({ outcome })`.
 - `sendMessage()`: `source`, `originRunId` and `inputPolicy`.
-- `client.agents.delete()`, `restore()`, `status()` and `runs()`: archive,
-  restore, inspect and list the runs of a subagent.
-- `client.listAgentRecords()`, `createAgent()`, `getAgentRecord()`, `deleteAgent()`,
-  `restoreAgent()`, `getAgentDefinition()` and `listAgentVersions()`: the
-  `/api/v2/agents` operations. `agents.list()`/`agents.get()` still read
-  subagents.
-- `client.runs.summary()` and `runs.fork()`; `client.listTools()` and
-  `toolsHealth()`; `client.createRunWebhook()`, `listRunWebhooks()`,
-  `getRunWebhook()`, `updateRunWebhook()`, `deleteRunWebhook()` and
-  `testRunWebhook()`.
 - `Run`: `supersededByRunId`, `originRunId`, `origin`, `caller`, `outcomes`.
-
-- `client.grant()`, `listGrants()` and `revokeGrant()`: who may ask an Agent.
-- `client.createGoal()`, `listGoals()`, `getGoal()`, `updateGoal()`, `goalEntries()` and
-  `decideMilestone()`: goals for subagents.
-- `client.listEvents({ event, limit })`: the account's latest events with their deliveries.
-- `client.listRunGroups()`, `createRunGroup()`, `getRunGroup()`, `updateRunGroup()`
-  (`name`, `budgetUsd` and `metadata` are sent whenever the key is present; `budgetUsd: null`
-  removes the cap), `listRunGroupRuns()`, `closeRunGroup()` and `cancelRunGroup()`.
 
 ### Changed
 - Runs can be `"superseded"`. `sendMessage(..., { wait: true })` follows a
