@@ -1,21 +1,66 @@
 name: Release
 
+# Merging a new version to main publishes it and tags the commit. Any other
+# merge finds its version already published and stops there. A new major
+# version is not published from main: a person pushes its tag.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: read
-  id-token: write
 
-# Publishes with npm trusted publishing (OIDC): no token, provenance for
-# free. Configure it once on npmjs.com under the package's settings:
-# GitHub Actions, repo nornscode/norns-sdk-typescript, workflow release.yml,
-# environment release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is this version published yet?
+        id: check
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          [ -n "$version" ] || { echo "no version found"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -A norns-sdk-release "https://registry.npmjs.org/norns-sdk/$version")"
+          case "$status" in
+            200) publish=false ;;
+            404) publish=true ;;
+            *) echo "the registry answered $status"; exit 1 ;;
+          esac
+          if [ "$publish" = true ] && [ "$GITHUB_REF_TYPE" = branch ]; then
+            last="$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | sed -n '1s|.*/v||p')"
+            if [ "${version%%.*}" != "${last%%.*}" ]; then
+              echo "$version is a new major version after $last: push the tag v$version to publish it"
+              exit 1
+            fi
+          fi
+          echo "$version: publish=$publish"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  # Publishes with npm trusted publishing (OIDC): no token, provenance for
+  # free. Configured on npmjs.com under the package's settings: GitHub
+  # Actions, repo nornscode/norns-sdk-typescript, workflow release.yml,
+  # environment release.
   publish:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,14 +68,6 @@ jobs:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
-      - name: Tag matches package.json
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "$version" ]; then
-            echo "tag v$tag does not match package.json version $version"
-            exit 1
-          fi
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -38,11 +75,17 @@ jobs:
       - run: npm run build
       # Trusted publishing needs npm 11.5+, newer than Node 22 bundles.
       - run: npm install -g npm@latest
-      - name: Publish unless this version is already on npm
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          if npm view "norns-sdk@$version" version >/dev/null 2>&1; then
-            echo "norns-sdk@$version is already published; nothing to do"
-          else
-            npm publish --access public
-          fi
+      - run: npm publish --access public
+
+  tag:
+    needs: [check, publish]
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.check.outputs.version }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
