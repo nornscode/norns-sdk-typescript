@@ -1,6 +1,6 @@
 {
   "name": "norns-sdk",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "TypeScript SDK for Norns — durable agent runtime on BEAM",
   "license": "MIT",
   "repository": {
